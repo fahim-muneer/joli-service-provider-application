@@ -58,6 +58,21 @@ urlpatterns = [
         views.AdminPaymentPolicyDetailView.as_view(),
         name="admin-payment-policy-detail",
     ),
+        path(
+        "admin/refunds/<int:refund_id>/process/",
+        views.AdminProcessRazorpayRefundView.as_view(),
+        name="admin-process-razorpay-refund",
+    ),
+    path(
+        "admin/refunds/<int:refund_id>/cash-confirm/",
+        views.AdminConfirmCashRefundView.as_view(),
+        name="admin-confirm-cash-refund",
+    ),
+    path(
+        "admin/refunds/<int:refund_id>/cancel/",
+        views.AdminCancelRefundView.as_view(),
+        name="admin-cancel-refund",
+    ),
 
 
 ]

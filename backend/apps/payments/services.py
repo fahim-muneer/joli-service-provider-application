@@ -18,9 +18,12 @@ from apps.payments.reconciliation import (
 
 from .gateway import (
     create_order,
+    create_refund,
+    fetch_refund,
     verify_payment_signature,
     RazorpayGatewayError,
 )
+
 from .models import (
     BookingPaymentPlan,
     Payment,
@@ -737,7 +740,131 @@ def _apply_webhook_event(*, event_id):
         .get("entity", {})
     )
 
+    refund_entity = (
+        stored_payload
+        .get("payload", {})
+        .get("refund", {})
+        .get("entity", {})
+    )
+
     if stored_event_type in {
+        "refund.created",
+        "refund.processed",
+        "refund.failed",
+    }:
+        gateway_refund_id = refund_entity.get("id")
+        gateway_payment_id = refund_entity.get("payment_id")
+        gateway_amount = refund_entity.get("amount")
+        gateway_currency = refund_entity.get("currency")
+        gateway_status = refund_entity.get("status")
+
+        expected_status = {
+            "refund.created": "pending",
+            "refund.processed": "processed",
+            "refund.failed": "failed",
+        }[stored_event_type]
+
+        if (
+            not gateway_refund_id
+            or not gateway_payment_id
+            or gateway_amount is None
+            or not gateway_currency
+            or gateway_status != expected_status
+        ):
+            raise ValidationError(
+                "Razorpay refund webhook has missing or inconsistent data."
+            )
+
+        refund_notes = refund_entity.get("notes") or {}
+        if not isinstance(refund_notes, dict):
+            refund_notes = {}
+
+        joli_refund_id = refund_notes.get("joli_refund_id")
+
+        refund_query = Refund.objects.select_related("payment")
+
+        refund = None
+
+        if joli_refund_id:
+            refund = (
+                refund_query
+                .filter(pk=joli_refund_id)
+                .first()
+            )
+
+        if refund is None:
+            refund = (
+                refund_query
+                .filter(gateway_refund_id=gateway_refund_id)
+                .first()
+            )
+
+        if refund is None:
+            logger.warning(
+                "Razorpay refund webhook %s: no matching Joli refund.",
+                event.event_id,
+            )
+            result = "ignored"
+
+        else:
+            if refund.payment.gateway_payment_id != gateway_payment_id:
+                raise ValidationError(
+                    "Razorpay refund payment ID does not match Joli."
+                )
+
+            expected_amount = int(
+                refund.amount * Decimal("100")
+            )
+
+            if gateway_amount != expected_amount:
+                raise ValidationError(
+                    "Razorpay refund amount does not match Joli."
+                )
+
+            if gateway_currency != refund.currency:
+                raise ValidationError(
+                    "Razorpay refund currency does not match Joli."
+                )
+
+            if (
+                refund.gateway_refund_id
+                and refund.gateway_refund_id != gateway_refund_id
+            ):
+                raise ValidationError(
+                    "A different Razorpay refund ID is already linked."
+                )
+
+            if refund.status not in (
+                Refund.Status.SUCCEEDED,
+                Refund.Status.FAILED,
+                Refund.Status.CANCELLED,
+            ):
+                refund.gateway_refund_id = gateway_refund_id
+                refund.gateway_response = refund_entity
+
+                if gateway_status == "pending":
+                    refund.status = Refund.Status.PROCESSING
+                    refund.save(update_fields=[
+                        "gateway_refund_id",
+                        "gateway_response",
+                        "status",
+                        "updated_at",
+                    ])
+
+                elif gateway_status == "processed":
+                    mark_refund_succeeded(
+                        refund_id=refund.pk,
+                        gateway_refund_id=gateway_refund_id,
+                        gateway_response=refund_entity,
+                    )
+
+                elif gateway_status == "failed":
+                    mark_refund_failed(
+                        refund_id=refund.pk,
+                        gateway_response=refund_entity,
+                    )
+
+    elif stored_event_type in {
         "payment.captured",
         "payment.authorized",
         "payment.failed",
@@ -1377,3 +1504,324 @@ def mark_refund_succeeded(
         )
 
     return refund, True
+
+
+def mark_refund_failed(
+    *,
+    refund_id,
+    admin_user=None,
+    gateway_response=None,
+):
+    """
+    Release a refund reservation after a confirmed gateway failure.
+
+    Never call this for timeouts or unknown gateway outcomes.
+    """
+    refund_reference = (
+        Refund.objects
+        .filter(pk=refund_id)
+        .values("payment__booking_id")
+        .first()
+    )
+
+    if not refund_reference:
+        raise NotFound("Refund not found.")
+
+    with transaction.atomic():
+        Booking.objects.select_for_update().get(
+            pk=refund_reference["payment__booking_id"]
+        )
+
+        refund = (
+            Refund.objects
+            .select_for_update()
+            .get(pk=refund_id)
+        )
+
+        if refund.status == Refund.Status.FAILED:
+            return refund, False
+
+        if refund.status not in (
+            Refund.Status.REQUESTED,
+            Refund.Status.PROCESSING,
+        ):
+            raise ValidationError(
+                "Only requested or processing refunds can fail."
+            )
+
+        refund.status = Refund.Status.FAILED
+        refund.processed_by = admin_user
+        refund.processed_at = timezone.now()
+
+        if gateway_response is not None:
+            refund.gateway_response = gateway_response
+
+        refund.save(update_fields=[
+            "status",
+            "processed_by",
+            "processed_at",
+            "gateway_response",
+            "updated_at",
+        ])
+
+        return refund, True
+
+
+def mark_refund_cancelled(*, refund_id, admin_user=None):
+    """
+    Cancel a refund only before it has been submitted externally.
+    """
+    refund_reference = (
+        Refund.objects
+        .filter(pk=refund_id)
+        .values("payment__booking_id")
+        .first()
+    )
+
+    if not refund_reference:
+        raise NotFound("Refund not found.")
+
+    with transaction.atomic():
+        Booking.objects.select_for_update().get(
+            pk=refund_reference["payment__booking_id"]
+        )
+
+        refund = (
+            Refund.objects
+            .select_for_update()
+            .get(pk=refund_id)
+        )
+
+        if refund.status == Refund.Status.CANCELLED:
+            return refund, False
+
+        if refund.status != Refund.Status.REQUESTED:
+            raise ValidationError(
+                "Only a refund that has not entered processing can be cancelled."
+            )
+
+        if refund.gateway_refund_id:
+            raise ValidationError(
+                "A refund submitted to the gateway cannot be cancelled locally."
+            )
+
+        refund.status = Refund.Status.CANCELLED
+        refund.processed_by = admin_user
+        refund.processed_at = timezone.now()
+
+        refund.save(update_fields=[
+            "status",
+            "processed_by",
+            "processed_at",
+            "updated_at",
+        ])
+
+        return refund, True
+
+
+def confirm_cash_refund(*, refund_id, admin_user):
+    """
+    Confirm a cash refund only after the money was physically returned.
+
+    Acquire the booking and refund locks before checking the status so
+    concurrent admin requests cannot confirm the same refund twice.
+    """
+    refund_reference = (
+        Refund.objects
+        .filter(pk=refund_id)
+        .values("payment__booking_id")
+        .first()
+    )
+
+    if refund_reference is None:
+        raise NotFound("Refund not found.")
+
+    with transaction.atomic():
+        Booking.objects.select_for_update().get(
+            pk=refund_reference["payment__booking_id"]
+        )
+
+        refund = (
+            Refund.objects
+            .select_for_update()
+            .select_related("payment")
+            .filter(pk=refund_id)
+            .first()
+        )
+
+        if refund is None:
+            raise NotFound("Refund not found.")
+
+        if refund.payment.method != Payment.Method.CASH:
+            raise ValidationError(
+                "Cash confirmation is only available for cash payments."
+            )
+
+        if refund.status == Refund.Status.SUCCEEDED:
+            return refund, False
+
+        if refund.status != Refund.Status.REQUESTED:
+            raise ValidationError(
+                "Only requested cash refunds can be confirmed."
+            )
+
+        return mark_refund_succeeded(
+            refund_id=refund_id,
+            admin_user=admin_user,
+            gateway_response={
+                "source": "admin_cash_confirmation",
+                "confirmed": True,
+            },
+        )
+
+
+def process_admin_razorpay_refund(*, refund_id, admin_user):
+    """
+    Submit or safely retry a Razorpay refund.
+
+    Unknown network outcomes remain PROCESSING. The same stable
+    Razorpay idempotency key is used for every submission retry.
+    """
+    refund_reference = (
+        Refund.objects
+        .filter(pk=refund_id)
+        .values("payment__booking_id")
+        .first()
+    )
+
+    if not refund_reference:
+        raise NotFound("Refund not found.")
+
+    with transaction.atomic():
+        Booking.objects.select_for_update().get(
+            pk=refund_reference["payment__booking_id"]
+        )
+
+        refund = (
+            Refund.objects
+            .select_for_update()
+            .select_related("payment")
+            .get(pk=refund_id)
+        )
+
+        if refund.status == Refund.Status.SUCCEEDED:
+            return refund
+
+        if refund.status in (
+            Refund.Status.FAILED,
+            Refund.Status.CANCELLED,
+        ):
+            raise ValidationError(
+                "This refund is already in a terminal state."
+            )
+
+        payment = refund.payment
+
+        if payment.method != Payment.Method.RAZORPAY:
+            raise ValidationError(
+                "This refund does not belong to a Razorpay payment."
+            )
+
+        if payment.currency != "INR" or refund.currency != "INR":
+            raise ValidationError(
+                "Razorpay refunds currently support INR only."
+            )
+
+        if not payment.gateway_payment_id:
+            raise ValidationError(
+                "The Razorpay payment ID is not available."
+            )
+
+        if refund.status == Refund.Status.REQUESTED:
+            refund.status = Refund.Status.PROCESSING
+            refund.processed_by = admin_user
+            refund.save(update_fields=[
+                "status",
+                "processed_by",
+                "updated_at",
+            ])
+
+        gateway_refund_id = refund.gateway_refund_id
+        amount_paise = int(refund.amount * Decimal("100"))
+        razorpay_idempotency_key = f"joli-refund-{refund.pk}"
+
+    # Never hold database locks during network requests.
+    if gateway_refund_id:
+        gateway_response = fetch_refund(gateway_refund_id)
+    else:
+        gateway_response = create_refund(
+            gateway_payment_id=payment.gateway_payment_id,
+            amount_paise=amount_paise,
+            idempotency_key=razorpay_idempotency_key,
+            notes={
+                "joli_refund_id": str(refund_id),
+                "joli_payment_id": str(payment.pk),
+            },
+        )
+
+    gateway_status = gateway_response.get("status")
+    gateway_refund_id = gateway_response.get("id")
+
+    expected_amount_paise = int(refund.amount * Decimal("100"))
+
+    if (
+        not gateway_refund_id
+        or gateway_response.get("payment_id") != payment.gateway_payment_id
+        or gateway_response.get("amount") != expected_amount_paise
+        or gateway_response.get("currency") != refund.currency
+    ):
+        raise RazorpayGatewayError(
+            "Razorpay returned refund details that do not match "
+            "the Joli refund. The refund remains in processing."
+        )
+
+    if gateway_status not in ("pending", "processed", "failed"):
+        raise RazorpayGatewayError(
+            "Razorpay returned an unrecognized refund status. "
+            "The refund remains in processing."
+        )
+
+    # Persist the gateway reference before accounting reconciliation.
+    with transaction.atomic():
+        locked_refund = (
+            Refund.objects
+            .select_for_update()
+            .get(pk=refund_id)
+        )
+
+        if (
+            locked_refund.gateway_refund_id
+            and locked_refund.gateway_refund_id != gateway_refund_id
+        ):
+            raise ValidationError(
+                "The gateway returned a different refund ID."
+            )
+
+        locked_refund.gateway_refund_id = gateway_refund_id
+        locked_refund.gateway_response = gateway_response
+        locked_refund.save(update_fields=[
+            "gateway_refund_id",
+            "gateway_response",
+            "updated_at",
+        ])
+
+    if gateway_status == "processed":
+        refund, _ = mark_refund_succeeded(
+            refund_id=refund_id,
+            admin_user=admin_user,
+            gateway_refund_id=gateway_refund_id,
+            gateway_response=gateway_response,
+        )
+        return refund
+
+    if gateway_status == "failed":
+        refund, _ = mark_refund_failed(
+            refund_id=refund_id,
+            admin_user=admin_user,
+            gateway_response=gateway_response,
+        )
+        return refund
+
+    # Pending means Razorpay has accepted the request but has not
+    # confirmed completion. Keep the reservation in place.
+    return Refund.objects.get(pk=refund_id)

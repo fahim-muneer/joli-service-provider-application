@@ -395,3 +395,41 @@ export const listAdminCommissionRules = () =>
 /** Create a new dated commission rule. */
 export const createAdminCommissionRule = (payload) =>
   data(api.post("/commissions/admin/rules/", payload));
+
+
+
+/** Create an idempotent admin refund request. */
+export const createAdminRefundRequest = (
+  paymentId,
+  payload,
+  idempotencyKey,
+) =>
+  data(
+    api.post(
+      `/payments/admin/${paymentId}/refunds/`,
+      payload,
+      {
+        headers: {
+          "Idempotency-Key": idempotencyKey,
+        },
+      },
+    ),
+  );
+
+/** Process or safely retry a Razorpay refund. */
+export const processAdminRazorpayRefund = (refundId) =>
+  data(
+    api.post(`/payments/admin/refunds/${refundId}/process/`),
+  );
+
+/** Confirm that a cash refund was physically returned. */
+export const confirmAdminCashRefund = (refundId) =>
+  data(
+    api.post(`/payments/admin/refunds/${refundId}/cash-confirm/`),
+  );
+
+/** Cancel a refund before it enters processing. */
+export const cancelAdminRefund = (refundId) =>
+  data(
+    api.post(`/payments/admin/refunds/${refundId}/cancel/`),
+  );

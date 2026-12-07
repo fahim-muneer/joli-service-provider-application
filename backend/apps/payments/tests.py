@@ -7,11 +7,15 @@ from django.utils import timezone
 
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
+from django.test import SimpleTestCase
 
 from apps.bookings.models import Booking
 from apps.bookings.tests import BookingTestCase, make_user
 from apps.invoices.models import Invoice
-from apps.payments.gateway import RazorpayGatewayError
+from apps.payments.gateway import (
+    RazorpayGatewayError,
+    verify_webhook_signature,
+)
 from apps.payments.models import (
     BookingPaymentPlan,
     Payment,
@@ -33,6 +37,7 @@ from apps.commissions.models import (
     ProviderEarning,
     ProviderBalanceTransaction,
 )
+
 
 
 def create_cash_invoice_payment(test_case, booking, *, total=Decimal("500.00"), service=None, tax=Decimal("0.00")):
@@ -69,6 +74,60 @@ def create_cash_invoice_payment(test_case, booking, *, total=Decimal("500.00"), 
     if not created:
         raise AssertionError("Expected a new cash balance payment.")
     return payment
+
+class WebhookSignatureVerificationTests(SimpleTestCase):
+
+    @patch("apps.payments.gateway.get_client")
+    @patch("apps.payments.gateway.settings.RAZORPAY_WEBHOOK_SECRET",
+           "test-webhook-secret")
+    def test_bytes_body_is_decoded_before_sdk_verification(
+        self,
+        mock_get_client,
+    ):
+        raw_body = (
+            '{"event":"payment.captured","note":"₹"}'
+        ).encode("utf-8")
+
+        client = mock_get_client.return_value
+
+        result = verify_webhook_signature(
+            body=raw_body,
+            signature="test-signature",
+        )
+
+        self.assertTrue(result)
+
+        client.utility.verify_webhook_signature.assert_called_once_with(
+            raw_body.decode("utf-8"),
+            "test-signature",
+            "test-webhook-secret",
+        )
+
+    @patch("apps.payments.gateway.get_client")
+    @patch("apps.payments.gateway.settings.RAZORPAY_WEBHOOK_SECRET",
+           "test-webhook-secret")
+    def test_string_body_is_passed_to_sdk_unchanged(
+        self,
+        mock_get_client,
+    ):
+        body = '{"event":"payment.captured"}'
+
+        client = mock_get_client.return_value
+
+        result = verify_webhook_signature(
+            body=body,
+            signature="test-signature",
+        )
+
+        self.assertTrue(result)
+
+        client.utility.verify_webhook_signature.assert_called_once_with(
+            body,
+            "test-signature",
+            "test-webhook-secret",
+        )
+
+
 
 class PaymentPlanCreationTests(BookingTestCase):
 
@@ -227,3 +286,271 @@ class AdvanceWebhookTests(BookingTestCase):
         event = WebhookEvent.objects.get(event_id="evt_bad")
         self.assertFalse(event.processed)
         self.assertIn("amount", event.processing_error)
+
+
+class AdminRefundServiceTests(BookingTestCase):
+    """Admin refund lifecycle tests. All Razorpay calls are mocked."""
+
+    def create_refundable_payment(self, method=Payment.Method.RAZORPAY):
+        response = self.book(payment_mode="cash")
+        self.assertEqual(response.status_code, 201, response.data)
+
+        booking = Booking.objects.get(pk=response.data["id"])
+        cash = method == Payment.Method.CASH
+
+        invoice = Invoice.objects.create(
+            booking=booking,
+            customer=booking.customer,
+            provider=self.anita,
+            invoice_number=f"TEST-REFUND-{booking.pk}",
+            customer_name=booking.customer.full_name,
+            customer_phone=booking.customer.phone,
+            customer_email="customer@example.com",
+            provider_name="Anita",
+            provider_business_name="Anita Services",
+            service_subtotal=Decimal("450.00"),
+            discount_amount=Decimal("0.00"),
+            approved_service_amount=Decimal("450.00"),
+            tax_amount=Decimal("50.00"),
+            total_amount=Decimal("500.00"),
+            currency="INR",
+            status=Invoice.Status.ISSUED,
+            payment_status=Invoice.PaymentStatus.PAID,
+            issued_at=timezone.now(),
+        )
+
+        payment = Payment.objects.create(
+            booking=booking,
+            plan=booking.payment_plan,
+            purpose=Payment.Purpose.FULL,
+            method=method,
+            amount=Decimal("500.00"),
+            currency="INR",
+            status=Payment.Status.CAPTURED,
+            gateway_payment_id=None if cash else "pay_test_refund",
+            cash_confirmed_by=self.admin if cash else None,
+            cash_confirmed_at=timezone.now() if cash else None,
+            captured_at=timezone.now(),
+        )
+
+        return booking, invoice, payment
+
+    def create_refund(self, payment):
+        from apps.payments.services import create_admin_refund_request
+
+        return create_admin_refund_request(
+            payment_id=payment.pk,
+            admin_user=self.admin,
+            service_amount=Decimal("90.00"),
+            tax_amount=Decimal("10.00"),
+            idempotency_key="refund-test-001",
+            reason="Customer refund test",
+        )
+
+    @staticmethod
+    def gateway_response(status="processed"):
+        return {
+            "id": "rfnd_test_001",
+            "entity": "refund",
+            "payment_id": "pay_test_refund",
+            "amount": 10000,
+            "currency": "INR",
+            "status": status,
+        }
+
+    def test_processed_razorpay_refund_updates_payment_and_invoice(self):
+        from apps.payments.services import process_admin_razorpay_refund
+
+        booking, invoice, payment = self.create_refundable_payment()
+        refund, created = self.create_refund(payment)
+
+        self.assertTrue(created)
+        self.assertEqual(refund.status, Refund.Status.REQUESTED)
+
+        with patch(
+            "apps.payments.services.create_refund",
+            return_value=self.gateway_response("processed"),
+        ) as gateway:
+            result = process_admin_razorpay_refund(
+                refund_id=refund.pk,
+                admin_user=self.admin,
+            )
+
+        gateway.assert_called_once()
+        self.assertEqual(
+            gateway.call_args.kwargs["idempotency_key"],
+            f"joli-refund-{refund.pk}",
+        )
+
+        result.refresh_from_db()
+        payment.refresh_from_db()
+        invoice.refresh_from_db()
+
+        self.assertEqual(result.status, Refund.Status.SUCCEEDED)
+        self.assertEqual(result.gateway_refund_id, "rfnd_test_001")
+        self.assertEqual(payment.status, Payment.Status.PARTIALLY_REFUNDED)
+        self.assertEqual(
+            invoice.payment_status,
+            Invoice.PaymentStatus.PARTIALLY_PAID,
+        )
+
+    def test_pending_razorpay_refund_keeps_reservation(self):
+        from apps.payments.services import process_admin_razorpay_refund
+
+        booking, invoice, payment = self.create_refundable_payment()
+        refund, _ = self.create_refund(payment)
+
+        with patch(
+            "apps.payments.services.create_refund",
+            return_value=self.gateway_response("pending"),
+        ):
+            result = process_admin_razorpay_refund(
+                refund_id=refund.pk,
+                admin_user=self.admin,
+            )
+
+        result.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(result.status, Refund.Status.PROCESSING)
+        self.assertEqual(result.gateway_refund_id, "rfnd_test_001")
+        self.assertEqual(payment.status, Payment.Status.CAPTURED)
+
+    def test_gateway_timeout_keeps_refund_processing_and_retry_key_stable(self):
+        from apps.payments.services import process_admin_razorpay_refund
+
+        booking, invoice, payment = self.create_refundable_payment()
+        refund, _ = self.create_refund(payment)
+
+        with patch(
+            "apps.payments.services.create_refund",
+            side_effect=RazorpayGatewayError("Gateway timeout"),
+        ) as gateway:
+            with self.assertRaises(RazorpayGatewayError):
+                process_admin_razorpay_refund(
+                    refund_id=refund.pk,
+                    admin_user=self.admin,
+                )
+
+            refund.refresh_from_db()
+            self.assertEqual(refund.status, Refund.Status.PROCESSING)
+
+            with patch(
+                "apps.payments.services.create_refund",
+                return_value=self.gateway_response("pending"),
+            ) as retry_gateway:
+                result = process_admin_razorpay_refund(
+                    refund_id=refund.pk,
+                    admin_user=self.admin,
+                )
+
+        first_key = gateway.call_args.kwargs["idempotency_key"]
+        retry_key = retry_gateway.call_args.kwargs["idempotency_key"]
+
+        self.assertEqual(first_key, retry_key)
+        self.assertEqual(first_key, f"joli-refund-{refund.pk}")
+        self.assertEqual(result.status, Refund.Status.PROCESSING)
+
+    def test_mismatched_gateway_response_is_rejected(self):
+        from apps.payments.services import process_admin_razorpay_refund
+
+        booking, invoice, payment = self.create_refundable_payment()
+        refund, _ = self.create_refund(payment)
+
+        invalid_response = self.gateway_response("processed")
+        invalid_response["payment_id"] = "pay_wrong_payment"
+
+        with patch(
+            "apps.payments.services.create_refund",
+            return_value=invalid_response,
+        ):
+            with self.assertRaises(RazorpayGatewayError):
+                process_admin_razorpay_refund(
+                    refund_id=refund.pk,
+                    admin_user=self.admin,
+                )
+
+        refund.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(refund.status, Refund.Status.PROCESSING)
+        self.assertFalse(refund.gateway_refund_id)
+        self.assertEqual(payment.status, Payment.Status.CAPTURED)
+
+    def test_failed_razorpay_refund_releases_reservation(self):
+        from apps.payments.services import process_admin_razorpay_refund
+
+        booking, invoice, payment = self.create_refundable_payment()
+        refund, _ = self.create_refund(payment)
+
+        with patch(
+            "apps.payments.services.create_refund",
+            return_value=self.gateway_response("failed"),
+        ):
+            result = process_admin_razorpay_refund(
+                refund_id=refund.pk,
+                admin_user=self.admin,
+            )
+
+        result.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(result.status, Refund.Status.FAILED)
+        self.assertEqual(result.gateway_refund_id, "rfnd_test_001")
+        self.assertEqual(payment.status, Payment.Status.CAPTURED)
+
+    def test_cash_refund_confirmation_is_idempotent(self):
+        from apps.payments.services import confirm_cash_refund
+
+        booking, invoice, payment = self.create_refundable_payment(
+            method=Payment.Method.CASH,
+        )
+        refund, _ = self.create_refund(payment)
+
+        result, changed = confirm_cash_refund(
+            refund_id=refund.pk,
+            admin_user=self.admin,
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(result.status, Refund.Status.SUCCEEDED)
+
+        result, changed = confirm_cash_refund(
+            refund_id=refund.pk,
+            admin_user=self.admin,
+        )
+
+        self.assertFalse(changed)
+
+        result.refresh_from_db()
+        payment.refresh_from_db()
+        invoice.refresh_from_db()
+
+        self.assertEqual(result.status, Refund.Status.SUCCEEDED)
+        self.assertEqual(payment.status, Payment.Status.PARTIALLY_REFUNDED)
+        self.assertEqual(
+            invoice.payment_status,
+            Invoice.PaymentStatus.PARTIALLY_PAID,
+        )
+
+    def test_requested_refund_can_be_cancelled_idempotently(self):
+        from apps.payments.services import mark_refund_cancelled
+
+        booking, invoice, payment = self.create_refundable_payment()
+        refund, _ = self.create_refund(payment)
+
+        result, changed = mark_refund_cancelled(
+            refund_id=refund.pk,
+            admin_user=self.admin,
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(result.status, Refund.Status.CANCELLED)
+
+        result, changed = mark_refund_cancelled(
+            refund_id=refund.pk,
+            admin_user=self.admin,
+        )
+
+        self.assertFalse(changed)
+        self.assertEqual(result.status, Refund.Status.CANCELLED)

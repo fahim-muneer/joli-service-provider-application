@@ -28,6 +28,7 @@ from apps.payments.serializers import (
     CashPaymentConfirmationSerializer,
     PaymentSerializer,
     AdminPaymentPolicySerializer,
+    PaymentRefundDetailSerializer,
 )
 from apps.payments.services import (
     confirm_cash_payment,
@@ -36,6 +37,9 @@ from apps.payments.services import (
     process_razorpay_webhook,
     verify_razorpay_payment,
     create_admin_refund_request,
+    process_admin_razorpay_refund,
+    confirm_cash_refund,
+    mark_refund_cancelled,
 )
 from apps.users.permissions import (
     IsAdminRole,
@@ -371,6 +375,89 @@ class AdminCreateRefundRequestView(APIView):
                 else status.HTTP_200_OK
             ),
         )
+
+class AdminProcessRazorpayRefundView(APIView):
+    """Submit or safely retry a Razorpay refund."""
+
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, refund_id):
+        try:
+            refund = process_admin_razorpay_refund(
+                refund_id=refund_id,
+                admin_user=request.user,
+            )
+        except RazorpayGatewayError as exc:
+            return Response(
+                {
+                    "detail": str(exc),
+                    "refund_status": "processing",
+                    "message": (
+                        "The gateway outcome is not confirmed. "
+                        "Check the refund status before retrying."
+                    ),
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        return Response(
+            {
+                "refund": PaymentRefundDetailSerializer(refund).data,
+                "message": "Razorpay refund status checked successfully.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminConfirmCashRefundView(APIView):
+    """Confirm that a cash refund has actually been returned."""
+
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, refund_id):
+        refund, created = confirm_cash_refund(
+            refund_id=refund_id,
+            admin_user=request.user,
+        )
+
+        return Response(
+            {
+                "refund": PaymentRefundDetailSerializer(refund).data,
+                "confirmed": created,
+                "message": (
+                    "Cash refund confirmed."
+                    if created
+                    else "Cash refund was already confirmed."
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminCancelRefundView(APIView):
+    """Cancel a refund that has not entered processing."""
+
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, refund_id):
+        refund, cancelled = mark_refund_cancelled(
+            refund_id=refund_id,
+            admin_user=request.user,
+        )
+
+        return Response(
+            {
+                "refund": PaymentRefundDetailSerializer(refund).data,
+                "cancelled": cancelled,
+                "message": (
+                    "Refund request cancelled."
+                    if cancelled
+                    else "Refund request was already cancelled."
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
 class AdminPaymentPolicyListCreateView(generics.ListCreateAPIView):
     """List payment policies or create a policy for a new scope."""
 

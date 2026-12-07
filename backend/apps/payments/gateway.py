@@ -101,3 +101,86 @@ def verify_webhook_signature(*, body, signature):
         ) from exc
 
     return True
+
+
+def create_refund(
+    *,
+    gateway_payment_id,
+    amount_paise,
+    idempotency_key,
+    notes=None,
+):
+    """Submit an idempotent refund request to Razorpay."""
+
+    if not gateway_payment_id:
+        raise RazorpayGatewayError(
+            "The Razorpay payment ID is missing."
+        )
+
+    if not isinstance(amount_paise, int) or amount_paise <= 0:
+        raise RazorpayGatewayError(
+            "The refund amount must be a positive integer in paise."
+        )
+
+    if (
+        not idempotency_key
+        or len(idempotency_key) < 10
+        or len(idempotency_key) > 100
+        or not all(
+            character.isalnum() or character in "-_"
+            for character in idempotency_key
+        )
+    ):
+        raise RazorpayGatewayError(
+            "The Razorpay refund idempotency key is invalid."
+        )
+
+    client = get_client()
+
+    try:
+        response = client.payment.refund(
+            gateway_payment_id,
+            {
+                "amount": amount_paise,
+                "notes": notes or {},
+            },
+            headers={
+                "X-Refund-Idempotency": idempotency_key,
+            },
+        )
+    except Exception as exc:
+        raise RazorpayGatewayError(
+            "Razorpay refund submission failed or its outcome is unknown."
+        ) from exc
+
+    if not isinstance(response, dict) or not response.get("id"):
+        raise RazorpayGatewayError(
+            "Razorpay returned an invalid refund response."
+        )
+
+    return response
+
+
+def fetch_refund(gateway_refund_id):
+    """Fetch the latest refund status from Razorpay."""
+
+    if not gateway_refund_id:
+        raise RazorpayGatewayError(
+            "The Razorpay refund ID is missing."
+        )
+
+    client = get_client()
+
+    try:
+        response = client.refund.fetch(gateway_refund_id)
+    except Exception as exc:
+        raise RazorpayGatewayError(
+            "Unable to retrieve the Razorpay refund status."
+        ) from exc
+
+    if not isinstance(response, dict) or not response.get("id"):
+        raise RazorpayGatewayError(
+            "Razorpay returned an invalid refund status response."
+        )
+
+    return response

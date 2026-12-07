@@ -29,7 +29,6 @@ export default function AddressBook() {
   const [addresses, setAddresses] = useState([]);
   const [cities, setCities] = useState([]);
   const [areas, setAreas] = useState([]);
-  const visibleAreas = cityId ? areas : [];
 
   const [loading, setLoading] = useState(true);
   const [areasLoading, setAreasLoading] = useState(false);
@@ -41,6 +40,7 @@ export default function AddressBook() {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [cityId, setCityId] = useState("");
+  const visibleAreas = cityId ? areas : [];
   const [form, setForm] = useState(EMPTY_FORM);
   const [locating, setLocating] = useState(false);
   async function loadAddresses() {
@@ -83,11 +83,11 @@ export default function AddressBook() {
       return undefined;
     }
 
-    setAreasLoading(true);
-
     listAreas(cityId)
       .then((data) => {
-        if (!cancelled) setAreas(asList(data));
+        if (!cancelled) {
+          setAreas(asList(data));
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -96,7 +96,9 @@ export default function AddressBook() {
         }
       })
       .finally(() => {
-        if (!cancelled) setAreasLoading(false);
+        if (!cancelled) {
+          setAreasLoading(false);
+        }
       });
 
     return () => {
@@ -107,6 +109,8 @@ export default function AddressBook() {
   function resetForm() {
     setForm(EMPTY_FORM);
     setCityId("");
+    setAreas([]);
+    setAreasLoading(false);
     setEditingId(null);
     setShowForm(false);
   }
@@ -116,6 +120,8 @@ export default function AddressBook() {
     setSuccess("");
     setForm(EMPTY_FORM);
     setCityId("");
+    setAreas([]);
+    setAreasLoading(false);
     setEditingId(null);
     setShowForm(true);
   }
@@ -125,6 +131,9 @@ export default function AddressBook() {
     setSuccess("");
 
     setEditingId(address.id);
+
+    setAreas([]);
+    setAreasLoading(true);
     setCityId(String(address.city));
     setForm({
       label: address.label ?? "Home",
@@ -339,8 +348,12 @@ const payload = {
             <select
               value={cityId}
               onChange={(event) => {
-                setCityId(event.target.value);
-                setForm((current) => ({ ...current, area: "" }));
+                const nextCityId = event.target.value;
+
+setCityId(nextCityId);
+setAreas([]);
+setAreasLoading(Boolean(nextCityId));
+setForm((current) => ({ ...current, area: "" }));
               }}
               required
             >

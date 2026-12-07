@@ -1,15 +1,19 @@
 
 import { Link, useParams } from "react-router-dom";
+import { useRef, useState } from "react";
+
 import ErrorMessage from "../../components/ErrorMessage";
 import Spinner from "../../components/Spinner";
 import StatusBadge from "../../components/StatusBadge";
 import { useLoad } from "../../hooks";
 
-import { useState } from "react";
-
 import {
+  cancelAdminRefund,
   confirmAdminCashPayment,
+  confirmAdminCashRefund,
+  createAdminRefundRequest,
   getAdminCustomerPayment,
+  processAdminRazorpayRefund,
 } from "../../api/admin";
 
 const PAYMENT_STATUS = {
@@ -34,6 +38,20 @@ const METHOD_LABELS = {
   cash: "Cash",
 };
 
+const REFUND_STATUS = {
+  requested: { label: "Requested", tone: "info" },
+  processing: { label: "Processing", tone: "info" },
+  succeeded: { label: "Succeeded", tone: "ok" },
+  failed: { label: "Failed", tone: "bad" },
+  cancelled: { label: "Cancelled", tone: "muted" },
+};
+
+const RESERVED_REFUND_STATUSES = new Set([
+  "requested",
+  "processing",
+  "succeeded",
+]);
+
 const formatDateTime = (value) =>
   value
     ? new Date(value).toLocaleString("en-IN", {
@@ -54,6 +72,37 @@ const money = (amount, currency = "INR") =>
         maximumFractionDigits: 2,
       }).format(Number(amount));
 
+function getErrorMessage(error, fallback) {
+  const data = error?.response?.data;
+
+  if (typeof data?.detail === "string") return data.detail;
+  if (typeof data?.message === "string") return data.message;
+
+  if (data && typeof data === "object") {
+    return Object.entries(data)
+      .map(([field, value]) => {
+        const message = Array.isArray(value)
+          ? value.join(" ")
+          : typeof value === "string"
+            ? value
+            : JSON.stringify(value);
+
+        return `${field}: ${message}`;
+      })
+      .join(" ");
+  }
+
+  return error?.message || fallback;
+}
+
+function createIdempotencyKey(paymentId) {
+  const randomId =
+    globalThis.crypto?.randomUUID?.() ||
+    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+  return `admin-refund-${paymentId}-${randomId}`;
+}
+
 function Fact({ label, children }) {
   return (
     <div>
@@ -64,38 +113,150 @@ function Fact({ label, children }) {
 }
 
 export default function CustomerPaymentDetail() {
-    const { id } = useParams();
-    const [receiptReference, setReceiptReference] = useState("");
-    const [confirmingCash, setConfirmingCash] = useState(false);
-    const [actionError, setActionError] = useState("");
-    const [actionMessage, setActionMessage] = useState("");
-
-    async function handleConfirmCash() {
-    setConfirmingCash(true);
-    setActionError("");
-    setActionMessage("");
-
-    try {
-        await confirmAdminCashPayment(id, receiptReference);
-        setActionMessage("Cash payment confirmed successfully.");
-        setReceiptReference("");
-        await payment.reload();
-    } catch (error) {
-        const data = error?.response?.data;
-        setActionError(
-        data?.detail ||
-            data?.message ||
-            "Unable to confirm this cash payment.",
-        );
-    } finally {
-        setConfirmingCash(false);
-    }
-    }
+  const { id } = useParams();
 
   const payment = useLoad(
     () => getAdminCustomerPayment(id),
     [id],
   );
+
+  const [receiptReference, setReceiptReference] = useState("");
+  const [serviceAmount, setServiceAmount] = useState("");
+  const [taxAmount, setTaxAmount] = useState("0.00");
+  const [refundReason, setRefundReason] = useState("");
+
+  const [busyAction, setBusyAction] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionMessage, setActionMessage] = useState("");
+
+  // Keep the same key after an uncertain network/server outcome.
+  // This prevents an accidental duplicate refund reservation on retry.
+  const refundIdempotencyKey = useRef("");
+  const [refundRequestLocked, setRefundRequestLocked] = useState(false);
+
+  async function handleConfirmCashPayment() {
+    setBusyAction("cash-payment");
+    setActionError("");
+    setActionMessage("");
+
+    try {
+      await confirmAdminCashPayment(id, receiptReference);
+      setActionMessage("Cash payment confirmed successfully.");
+      setReceiptReference("");
+      await payment.reload();
+    } catch (error) {
+      setActionError(
+        getErrorMessage(error, "Unable to confirm this cash payment."),
+      );
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function handleCreateRefund(event) {
+    event.preventDefault();
+
+    const service = Number(serviceAmount);
+    const tax = Number(taxAmount);
+
+    if (
+      !Number.isFinite(service) ||
+      !Number.isFinite(tax) ||
+      service < 0 ||
+      tax < 0 ||
+      service + tax <= 0
+    ) {
+      setActionError("Enter valid service and tax amounts. The total must be greater than zero.");
+      return;
+    }
+
+    if (!refundReason.trim()) {
+      setActionError("A refund reason is required.");
+      return;
+    }
+
+    if (!refundIdempotencyKey.current) {
+      refundIdempotencyKey.current = createIdempotencyKey(id);
+    }
+
+    setBusyAction("create-refund");
+    setActionError("");
+    setActionMessage("");
+
+    try {
+      const result = await createAdminRefundRequest(
+        id,
+        {
+          service_amount: service.toFixed(2),
+          tax_amount: tax.toFixed(2),
+          reason: refundReason.trim(),
+        },
+        refundIdempotencyKey.current,
+      );
+
+      refundIdempotencyKey.current = "";
+      setRefundRequestLocked(false);
+      setServiceAmount("");
+      setTaxAmount("0.00");
+      setRefundReason("");
+
+      setActionMessage(
+        result?.message || "Refund request created successfully.",
+      );
+
+      await payment.reload();
+    } catch (error) {
+      // A validation response means the request was rejected.
+      // A timeout or server error is uncertain, so retain the key
+      // and lock the payload to make retries identical.
+      if (error?.response?.status === 400) {
+        refundIdempotencyKey.current = "";
+        setRefundRequestLocked(false);
+      } else {
+        setRefundRequestLocked(true);
+      }
+
+      setActionError(
+        getErrorMessage(error, "Unable to create the refund request."),
+      );
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function runRefundAction(action, refundId, successMessage) {
+    setBusyAction(`${action}-${refundId}`);
+    setActionError("");
+    setActionMessage("");
+
+    try {
+      if (action === "process") {
+        const result = await processAdminRazorpayRefund(refundId);
+        setActionMessage(
+          result?.message || successMessage,
+        );
+      } else if (action === "cash-confirm") {
+        const result = await confirmAdminCashRefund(refundId);
+        setActionMessage(
+          result?.message || successMessage,
+        );
+      } else if (action === "cancel") {
+        const result = await cancelAdminRefund(refundId);
+        setActionMessage(
+          result?.message || successMessage,
+        );
+      }
+
+      await payment.reload();
+    } catch (error) {
+      setActionError(
+        getErrorMessage(error, "Unable to complete the refund action."),
+      );
+      await payment.reload();
+    } finally {
+      setBusyAction("");
+    }
+  }
 
   if (payment.status === "loading") {
     return <Spinner label="Loading payment details…" />;
@@ -104,10 +265,7 @@ export default function CustomerPaymentDetail() {
   if (payment.status === "error") {
     return (
       <>
-        <Link
-          to="/admin/customer-payments"
-          className="back-link"
-        >
+        <Link to="/admin/customer-payments" className="back-link">
           ← Customer Payments
         </Link>
 
@@ -120,20 +278,41 @@ export default function CustomerPaymentDetail() {
   }
 
   const p = payment.data;
+  const refunds = p.refunds || [];
+
+  const reservedRefundAmount = refunds
+    .filter((refund) =>
+      RESERVED_REFUND_STATUSES.has(refund.status),
+    )
+    .reduce(
+      (total, refund) => total + Number(refund.amount || 0),
+      0,
+    );
+
+  const remainingRefundableAmount = Math.max(
+    0,
+    Number(p.amount || 0) - reservedRefundAmount,
+  );
+
+  const canRequestRefund =
+    ["captured", "partially_refunded"].includes(p.status) &&
+    remainingRefundableAmount > 0;
+
+  const isBusy = Boolean(busyAction);
 
   return (
     <>
       <p className="muted">
-        <Link
-          to="/admin/customer-payments"
-          className="back-link"
-        >
+        <Link to="/admin/customer-payments" className="back-link">
           Customer Payments
         </Link>
         {" / "}Payment #{p.id}
       </p>
 
-      <div className="page-head row" style={{ justifyContent: "space-between" }}>
+      <div
+        className="page-head row"
+        style={{ justifyContent: "space-between" }}
+      >
         <div>
           <h1>Payment #{p.id}</h1>
           <p>Transaction details and payment history.</p>
@@ -147,51 +326,21 @@ export default function CustomerPaymentDetail() {
         </Link>
       </div>
 
+      {actionError && (
+        <p role="alert" className="bookings-message bookings-message--error">
+          {actionError}
+        </p>
+      )}
+
+      {actionMessage && (
+        <p role="status" className="bookings-message">
+          {actionMessage}
+        </p>
+      )}
+
       <div className="panel">
         <div className="panel__head">
           <h2>Payment overview</h2>
-          {p.method === "cash" && p.status === "pending" && (
-  <div className="panel">
-    <h2>Cash payment confirmation</h2>
-
-    <p className="muted">
-      Confirm this only after Joli has actually received the cash.
-    </p>
-
-    {actionError && (
-      <p role="alert" className="bookings-message bookings-message--error">
-        {actionError}
-      </p>
-    )}
-
-    {actionMessage && (
-      <p role="status" className="bookings-message">
-        {actionMessage}
-      </p>
-    )}
-
-            <label>
-            Cash receipt reference (optional)
-            <input
-                type="text"
-                maxLength={100}
-                value={receiptReference}
-                onChange={(event) => setReceiptReference(event.target.value)}
-                placeholder="Enter receipt or transaction reference"
-                disabled={confirmingCash}
-            />
-            </label>
-
-            <button
-            type="button"
-            className="btn btn--primary"
-            onClick={handleConfirmCash}
-            disabled={confirmingCash}
-            >
-            {confirmingCash ? "Confirming..." : "Confirm cash received"}
-            </button>
-        </div>
-        )}
           <StatusBadge
             table={PAYMENT_STATUS}
             value={p.status}
@@ -217,6 +366,128 @@ export default function CustomerPaymentDetail() {
         </dl>
       </div>
 
+      {p.method === "cash" && p.status === "pending" && (
+        <div className="panel">
+          <h2>Cash payment confirmation</h2>
+
+          <p className="muted">
+            Confirm this only after Joli has actually received the cash.
+          </p>
+
+          <label>
+            Cash receipt reference (optional)
+            <input
+              type="text"
+              maxLength={100}
+              value={receiptReference}
+              onChange={(event) =>
+                setReceiptReference(event.target.value)
+              }
+              placeholder="Enter receipt or transaction reference"
+              disabled={isBusy}
+            />
+          </label>
+
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={handleConfirmCashPayment}
+            disabled={isBusy}
+          >
+            {busyAction === "cash-payment"
+              ? "Confirming..."
+              : "Confirm cash received"}
+          </button>
+        </div>
+      )}
+
+      {canRequestRefund && (
+        <div className="panel">
+          <h2>Create refund request</h2>
+
+          <p className="muted">
+            Remaining refundable payment amount:{" "}
+            <strong>
+              {money(remainingRefundableAmount, p.currency)}
+            </strong>
+          </p>
+
+          <p className="muted">
+            Requested, processing, and successful refunds are included
+            in the reserved amount. Enter the service and tax portions
+            separately. The server validates both against the invoice.
+          </p>
+
+          <form onSubmit={handleCreateRefund}>
+            <div className="payout-form-grid">
+              <label>
+                Service refund amount
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={serviceAmount}
+                  onChange={(event) =>
+                    setServiceAmount(event.target.value)
+                  }
+                  required
+                  disabled={isBusy || refundRequestLocked}
+                />
+              </label>
+
+              <label>
+                Tax refund amount
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={taxAmount}
+                  onChange={(event) =>
+                    setTaxAmount(event.target.value)
+                  }
+                  required
+                  disabled={isBusy || refundRequestLocked}
+                />
+              </label>
+            </div>
+
+            <label>
+              Refund reason
+              <textarea
+                rows={3}
+                maxLength={2000}
+                value={refundReason}
+                onChange={(event) =>
+                  setRefundReason(event.target.value)
+                }
+                required
+                disabled={isBusy || refundRequestLocked}
+                placeholder="Explain why this refund is being issued"
+              />
+            </label>
+
+            {refundRequestLocked && (
+              <p className="muted">
+                The previous request outcome is uncertain. Retry with
+                the same details to avoid creating a duplicate request.
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="btn btn--primary"
+              disabled={isBusy}
+            >
+              {busyAction === "create-refund"
+                ? "Submitting..."
+                : refundRequestLocked
+                  ? "Retry same refund request"
+                  : "Create refund request"}
+            </button>
+          </form>
+        </div>
+      )}
+
       <div className="ad-grid">
         <div>
           <div className="panel">
@@ -233,13 +504,17 @@ export default function CustomerPaymentDetail() {
             <h2>Gateway information</h2>
 
             <dl className="facts">
-              <Fact label="Gateway">{
-                p.method === "razorpay" ? "Razorpay" : "Cash"
-              }</Fact>
+              <Fact label="Gateway">
+                {p.method === "razorpay" ? "Razorpay" : "Cash"}
+              </Fact>
               <Fact label="Razorpay order ID">{p.gateway_order_id}</Fact>
               <Fact label="Razorpay payment ID">{p.gateway_payment_id}</Fact>
-              <Fact label="Cash receipt reference">{p.cash_receipt_reference}</Fact>
-              <Fact label="Cash confirmed at">{formatDateTime(p.cash_confirmed_at)}</Fact>
+              <Fact label="Cash receipt reference">
+                {p.cash_receipt_reference}
+              </Fact>
+              <Fact label="Cash confirmed at">
+                {formatDateTime(p.cash_confirmed_at)}
+              </Fact>
             </dl>
           </div>
 
@@ -287,7 +562,12 @@ export default function CustomerPaymentDetail() {
           <div className="panel">
             <h2>Refund history</h2>
 
-            {!p.refunds?.length ? (
+            <p className="muted">
+              Reserved refund amount:{" "}
+              {money(reservedRefundAmount, p.currency)}
+            </p>
+
+            {!refunds.length ? (
               <p className="muted">No refunds recorded.</p>
             ) : (
               <div className="table-wrap">
@@ -295,23 +575,127 @@ export default function CustomerPaymentDetail() {
                   <thead>
                     <tr>
                       <th>Refund</th>
-                      <th>Amount</th>
+                      <th>Service</th>
+                      <th>Tax</th>
+                      <th>Total</th>
                       <th>Status</th>
                       <th>Reason</th>
                       <th>Created</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
 
                   <tbody>
-                    {p.refunds.map((refund) => (
-                      <tr key={refund.id}>
-                        <td>#{refund.id}</td>
-                        <td>{money(refund.amount, refund.currency)}</td>
-                        <td>{refund.status}</td>
-                        <td>{refund.reason}</td>
-                        <td>{formatDateTime(refund.created_at)}</td>
-                      </tr>
-                    ))}
+                    {refunds.map((refund) => {
+                      const isRequested =
+                        refund.status === "requested";
+                      const isProcessing =
+                        refund.status === "processing";
+
+                      const canProcessRazorpay =
+                        p.method === "razorpay" &&
+                        (isRequested || isProcessing);
+
+                      const canConfirmCash =
+                        p.method === "cash" && isRequested;
+
+                      const canCancel = isRequested;
+
+                      return (
+                        <tr key={refund.id}>
+                          <td>#{refund.id}</td>
+                          <td>
+                            {money(refund.service_amount, refund.currency)}
+                          </td>
+                          <td>
+                            {money(refund.tax_amount, refund.currency)}
+                          </td>
+                          <td>
+                            {money(refund.amount, refund.currency)}
+                          </td>
+                          <td>
+                            <StatusBadge
+                              table={REFUND_STATUS}
+                              value={refund.status}
+                            />
+                          </td>
+                          <td>{refund.reason}</td>
+                          <td>{formatDateTime(refund.created_at)}</td>
+                          <td>
+                            <div className="row" style={{ gap: 8 }}>
+                              {canProcessRazorpay && (
+                                <button
+                                  type="button"
+                                  className="btn btn--primary"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    runRefundAction(
+                                      "process",
+                                      refund.id,
+                                      "Razorpay refund status checked.",
+                                    )
+                                  }
+                                >
+                                  {busyAction === `process-${refund.id}`
+                                    ? "Checking..."
+                                    : isProcessing
+                                      ? "Retry / check"
+                                      : "Process Razorpay refund"}
+                                </button>
+                              )}
+
+                              {canConfirmCash && (
+                                <button
+                                  type="button"
+                                  className="btn btn--primary"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    runRefundAction(
+                                      "cash-confirm",
+                                      refund.id,
+                                      "Cash refund confirmed.",
+                                    )
+                                  }
+                                >
+                                  {busyAction === `cash-confirm-${refund.id}`
+                                    ? "Confirming..."
+                                    : "Confirm cash returned"}
+                                </button>
+                              )}
+
+                              {canCancel && (
+                                <button
+                                  type="button"
+                                  className="btn btn--ghost"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        "Cancel this refund request? This releases its reserved amount.",
+                                      )
+                                    ) {
+                                      runRefundAction(
+                                        "cancel",
+                                        refund.id,
+                                        "Refund request cancelled.",
+                                      );
+                                    }
+                                  }}
+                                >
+                                  {busyAction === `cancel-${refund.id}`
+                                    ? "Cancelling..."
+                                    : "Cancel request"}
+                                </button>
+                              )}
+
+                              {!canProcessRazorpay &&
+                                !canConfirmCash &&
+                                !canCancel && "—"}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
