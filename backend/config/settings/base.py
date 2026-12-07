@@ -22,6 +22,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 # Load backend/.env FIRST: everything below that calls os.getenv() depends on it.
 load_dotenv(BASE_DIR / ".env")
 
+# Razorpay Payment Gateway
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -67,6 +72,7 @@ INSTALLED_APPS = [
     "apps.commissions.apps.CommissionsConfig",
     "apps.notifications.apps.NotificationsConfig",
     "apps.authentication.apps.AuthenticationConfig",
+    "apps.reviews.apps.ReviewsConfig",
 ]
 
 MIDDLEWARE = [

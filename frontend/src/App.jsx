@@ -4,7 +4,6 @@ import AdminShell from "./components/portal/AdminShell";
 import AuthFrame from "./components/portal/AuthFrame";
 import ProviderShell from "./components/portal/ProviderShell";
 import ProtectedRoute from "./components/ProtectedRoute";
-import ComingSoon from "./pages/ComingSoon";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
@@ -27,8 +26,25 @@ import ProviderProfile from "./pages/provider/Profile";
 import ProviderSchedule from "./pages/provider/Schedule";
 import ProviderServices from "./pages/provider/Services";
 import ProviderRequests from "./pages/provider/Requests";
+import ProviderPayment from "./pages/provider/Payment";
 import ProviderBookings from "./pages/provider/Bookings";
 import ProviderNotifications from "./pages/provider/Notifications";
+import AdminPayments from "./pages/admin/Payments";
+import AdminCustomerPayments from "./pages/admin/CustomerPayments";
+import AdminCompletionReports from "./pages/admin/CompletionReports";
+import AdminCustomerPaymentDetail from "./pages/admin/CustomerPaymentDetail";
+import AdminServices from "./pages/admin/Services";
+import AdminCustomers from "./pages/admin/Customers";
+import AdminCustomerDetail from "./pages/admin/CustomerDetail";
+import AdminAreas from "./pages/admin/Areas";
+import AdminCities from "./pages/admin/Cities";
+import ProviderReviews from "./pages/provider/Reviews";
+import AdminReviews from "./pages/admin/Reviews";
+import AdminNotifications from "./pages/admin/Notifications";
+import AdminSettings from "./pages/admin/Settings";
+import Account from "./pages/Account";
+
+
 export default function App() {
   return (
     <Routes>
@@ -51,15 +67,7 @@ export default function App() {
           />
           <Route path="bookings" element={<Bookings />} />
           <Route path="bookings/:id" element={<BookingDetail />} />
-          <Route
-            path="account"
-            element={
-              <ComingSoon
-                title="My Account"
-                note="Profile and addresses arrive in Week 3."
-              />
-            }
-          />
+          <Route path="account" element={<Account />} />
         </Route>
 
         <Route path="*" element={<NotFound />} />
@@ -89,6 +97,7 @@ export default function App() {
             <Route path="schedule" element={<ProviderSchedule />} />
             <Route path="requests" element={<ProviderRequests />} />
             <Route path="bookings" element={<ProviderBookings />} />
+            <Route path="reviews" element={<ProviderReviews />} />
             <Route
               path="earnings"
               element={
@@ -99,10 +108,7 @@ export default function App() {
               path="notifications"
               element={<ProviderNotifications />}
             />
-            <Route
-              path="payment"
-              element={<PortalSoon note="Payment details are coming soon." />}
-            />
+<Route path="payment" element={<ProviderPayment />} />
           </Route>
         </Route>
       </Route>
@@ -121,70 +127,40 @@ export default function App() {
               path="providers/:id"
               element={<AdminProviderDetail />}
             />
-            <Route
-              path="customers"
-              element={
-                <PortalSoon
-                  heading="Customers"
-                  note="Customer management is coming soon."
-                />
-              }
-            />
-            <Route path="categories" element={<AdminCategories />} />
-            <Route
-              path="services"
-              element={
-                <PortalSoon
-                  heading="Services"
-                  note="Service management is coming soon."
-                />
-              }
-            />
-            <Route
-              path="areas"
-              element={
-                <PortalSoon
-                  heading="Areas"
-                  note="Area management is coming soon."
-                />
-              }
-            />
+
+
+          <Route path="customers" element={<AdminCustomers />} />
+          <Route path="customers/:id" element={<AdminCustomerDetail />} />
+
+
+<Route path="categories" element={<AdminCategories />} />
+<Route path="services" element={<AdminServices />} />
+<Route path="cities" element={<AdminCities />} />
+<Route path="areas" element={<AdminAreas />} />
             <Route path="bookings" element={<AdminBookings />} />
+              <Route
+                path="completion-reports"
+                element={<AdminCompletionReports />}
+              />
+            <Route path="reviews" element={<AdminReviews />} />
+
             <Route
-              path="reviews"
-              element={
-                <PortalSoon
-                  heading="Reviews & Ratings"
-                  note="Reviews are coming soon."
-                />
-              }
-            />
-            <Route
-              path="payments"
-              element={
-                <PortalSoon
-                  heading="Collections & Payouts"
-                  note="Payouts are coming soon."
-                />
-              }
-            />
+                path="customer-payments/:id"
+                element={<AdminCustomerPaymentDetail />}
+              />
+              <Route
+                path="customer-payments"
+                element={<AdminCustomerPayments />}
+              />
+
+            <Route path="payments" element={<AdminPayments />} />
             <Route
               path="notifications"
-              element={
-                <PortalSoon
-                  heading="Notifications"
-                  note="Notifications are coming soon."
-                />
-              }
+              element={<AdminNotifications />}
             />
             <Route
               path="settings"
-              element={
-                <PortalSoon
-                  heading="Settings"
-                  note="Settings are coming soon."
-                />
-              }
+              element={<AdminSettings />}
             />
           </Route>
         </Route>

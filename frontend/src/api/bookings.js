@@ -34,8 +34,9 @@ export const getProviderBooking = (id) =>
 export const startProviderBooking = (id, code) =>
   api.post(`/bookings/provider/bookings/${id}/start/`, { code }).then((r) => r.data);
 
-export const completeProviderBooking = (id, note = "") =>
-  api.post(`/bookings/provider/bookings/${id}/complete/`, { note }).then((r) => r.data);
-
+export const completeProviderBooking = (id, payload) =>
+  api
+    .post(`/bookings/provider/bookings/${id}/complete/`, payload)
+    .then((r) => r.data);
 export const cancelProviderBooking = (id, payload) =>
   api.post(`/bookings/provider/bookings/${id}/cancel/`, payload).then((r) => r.data);

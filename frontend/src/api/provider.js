@@ -6,8 +6,8 @@ const data = (promise) => promise.then((r) => r.data);
 export const getMe = () => data(api.get("/providers/me/"));
 export const updateMe = (body) => data(api.patch("/providers/me/", body));
 export const submitForReview = () => data(api.post("/providers/me/submit/"));
-export const setOnline = (is_available) => data(api.patch("/providers/me/availability/", { is_available }));
-
+export const setOnline = (is_available) =>
+  data(api.patch("/providers/me/online/", { is_available }));
 export const listDocuments = () => data(api.get("/providers/me/documents/"));
 export function uploadDocument({ document_type, file, expires_at }) {
   const form = new FormData();

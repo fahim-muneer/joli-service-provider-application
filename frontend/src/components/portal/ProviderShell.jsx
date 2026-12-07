@@ -14,6 +14,7 @@ const NAV = [
   ["/provider/notifications", "Notifications", "bell"],
   ["/provider/profile", "My profile", "user"],
   ["/provider/payment", "Payment", "card"],
+  ["/provider/reviews", "Reviews & Ratings", "star"],
 ];
 
 const TITLES = [
@@ -27,6 +28,7 @@ const TITLES = [
   ["/provider/earnings", "Earnings"],
   ["/provider/notifications", "Notifications"],
   ["/provider/payment", "Payment"],
+  ["/provider/reviews", "Reviews & Ratings"],
 ];
 
 const ACCOUNT = [

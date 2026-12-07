@@ -23,4 +23,19 @@ urlpatterns = [
     path("admin/bookings/", views.AdminBookingListView.as_view(), name="admin-booking-list"),
     path("admin/bookings/<int:pk>/", views.AdminBookingDetailView.as_view(), name="admin-booking-detail"),
     path("admin/bookings/<int:pk>/cancel/", views.AdminBookingCancelView.as_view(), name="admin-booking-cancel"),
+        path(
+        "admin/completion-reports/",
+        views.AdminCompletionReportListView.as_view(),
+        name="admin-completion-report-list",
+    ),
+    path(
+        "admin/completion-reports/<int:pk>/approve/",
+        views.AdminCompletionReportApproveView.as_view(),
+        name="admin-completion-report-approve",
+    ),
+    path(
+        "admin/completion-reports/<int:pk>/reject/",
+        views.AdminCompletionReportRejectView.as_view(),
+        name="admin-completion-report-reject",
+    ),
 ]

@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from apps.payments.models import PaymentPolicy
+
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
@@ -40,6 +42,13 @@ class BookingTestCase(APITestCase):
         self.service = Service.objects.create(
             category=Category.objects.create(name="Plumbing"), name="Tap repair",
             base_price=Decimal("500.00"), estimated_duration_minutes=60,
+        )
+        PaymentPolicy.objects.create(
+            is_global=True,
+            mode=PaymentPolicy.Mode.POST_SERVICE,
+            advance_percentage=0,
+            allow_cash=True,
+            is_active=True,
         )
         self.customer = make_user(User.Role.CUSTOMER, "+919820000001")
         self.address = CustomerAddress.objects.create(

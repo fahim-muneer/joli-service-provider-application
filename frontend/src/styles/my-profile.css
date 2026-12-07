@@ -1,0 +1,272 @@
+
+.profile-page {
+  width: min(100% - 2rem, 960px);
+  margin: 2rem auto 4rem;
+  color: #1e293b;
+}
+
+.profile-page__header {
+  margin-bottom: 1.5rem;
+}
+
+.profile-page__eyebrow {
+  margin: 0 0 0.4rem;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.profile-page__header h1 {
+  margin: 0;
+  font-size: 28px;
+}
+
+.profile-page__header > p:last-child {
+  margin: 0.5rem 0 0;
+  color: #64748b;
+}
+
+.profile-page__card {
+  padding: 1.5rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+}
+
+.personal-profile-section,
+.provider-profile-section {
+  display: grid;
+  gap: 1rem;
+}
+
+.personal-profile-section {
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.provider-profile-section {
+  padding-top: 1.5rem;
+}
+
+.personal-profile-section__heading h2,
+.provider-profile-section__heading h2 {
+  margin: 0;
+  color: #1e293b;
+  font-size: 18px;
+}
+
+.personal-profile-section__heading p,
+.provider-profile-section__heading p {
+  margin: 0.35rem 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.profile-field-help {
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.profile-success {
+  margin: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid #bbdfc9;
+  background: #effaf3;
+  color: #17663a;
+  font-size: 13px;
+}
+
+.profile-page input:disabled {
+  background: #f1f5f9;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .profile-page {
+    width: min(100% - 1.25rem, 960px);
+    margin-top: 1.25rem;
+  }
+
+  .profile-page__card {
+    padding: 1rem;
+  }
+
+  .profile-page__header h1 {
+    font-size: 24px;
+  }
+}
+
+/* Customer saved address management */
+
+.address-book-section {
+  display: grid;
+  gap: 1rem;
+  padding-top: 1.5rem;
+}
+
+.address-book-section__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.address-book-section__heading h2 {
+  margin: 0;
+  color: #1e293b;
+  font-size: 18px;
+}
+
+.address-book-section__heading p {
+  margin: 0.35rem 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.address-book-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.address-book-item {
+  padding: 1rem;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.address-book-item__top {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.address-book-item h3 {
+  display: inline-block;
+  margin: 0;
+  color: #1e293b;
+  font-size: 15px;
+}
+
+.address-book-default {
+  display: inline-block;
+  margin-left: 0.65rem;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid #bbdfc9;
+  color: #17663a;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.address-book-item > p {
+  margin: 0.6rem 0 0;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.address-book-item > .address-book-item__muted {
+  margin-top: 0.25rem;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.address-book-item__actions,
+.address-book-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.address-book-form {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+}
+
+.address-book-form h3 {
+  margin: 0;
+  color: #1e293b;
+  font-size: 16px;
+}
+
+.address-book-form label {
+  display: grid;
+  gap: 0.4rem;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.address-book-form input,
+.address-book-form select,
+.address-book-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 14px;
+}
+
+.address-book-form textarea {
+  resize: vertical;
+}
+
+.address-book-form input:focus,
+.address-book-form select:focus,
+.address-book-form textarea:focus {
+  outline: 2px solid #64748b;
+  outline-offset: 1px;
+}
+
+.address-book-form__actions {
+  margin-top: 0;
+}
+
+.address-book-empty {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding: 1.25rem;
+  border: 1px dashed #cbd5e1;
+}
+
+.address-book-empty p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+}
+
+@media (max-width: 600px) {
+  .address-book-section__heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .address-book-form {
+    padding: 1rem;
+  }
+
+  .address-book-item__actions {
+    gap: 0.35rem;
+  }
+}
+
+.address-location-control {
+  margin: 12px 0;
+}
+
+.address-location-control .profile-field-help {
+  margin-top: 6px;
+}

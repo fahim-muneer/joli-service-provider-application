@@ -7,6 +7,9 @@ import Button from "./Button";
 import ErrorMessage from "./ErrorMessage";
 import Spinner from "./Spinner";
 import { getErrorMessage } from "../utils/errors";
+import CustomerPaymentPanel from "./CustomerPaymentPanel";
+import { getCurrentCoordinates } from "../utils/geolocation";
+
 
 function minimumDateTime() {
   const date = new Date(Date.now() + 60 * 60 * 1000);
@@ -27,12 +30,15 @@ export default function BookingForm({
   const [areas, setAreas] = useState([]);
   const [addressId, setAddressId] = useState("");
   const [addingAddress, setAddingAddress] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [addressForm, setAddressForm] = useState({
     label: "Home",
     address_line: "",
     landmark: "",
     area: "",
-  });
+    latitude: null,
+    longitude: null,
+    });
 
   const [scheduledAt, setScheduledAt] = useState(
     initialDateTime && initialDateTime >= minDateTime
@@ -84,6 +90,23 @@ export default function BookingForm({
     const { name, value } = event.target;
     setAddressForm((current) => ({ ...current, [name]: value }));
   }
+  async function handleCaptureLocation() {
+  setError("");
+  setLocating(true);
+
+  try {
+    const coordinates = await getCurrentCoordinates();
+
+    setAddressForm((current) => ({
+      ...current,
+      ...coordinates,
+    }));
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setLocating(false);
+  }
+}
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -103,8 +126,10 @@ export default function BookingForm({
         }
 
         const savedAddress = await createAddress({
-          ...addressForm,
-          area: Number(addressForm.area),
+        ...addressForm,
+        area: Number(addressForm.area),
+        latitude: addressForm.latitude ?? null,
+        longitude: addressForm.longitude ?? null,
         });
 
         selectedAddressId = String(savedAddress.id);
@@ -143,17 +168,49 @@ export default function BookingForm({
   }
 
   if (success) {
+    const advancePaymentRequired = Boolean(
+      success.payment?.pending_payment
+    );
+
     return (
       <div className="booking-overlay">
-        <section className="booking-dialog" role="dialog" aria-modal="true">
-          <h2>Booking request submitted!</h2>
+        <section
+          className="booking-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="booking-success-title"
+        >
+          <h2 id="booking-success-title">
+            {advancePaymentRequired
+              ? "Booking created — advance payment required"
+              : "Booking request submitted!"}
+          </h2>
+
           <p>Your booking reference is:</p>
           <strong>{success.reference}</strong>
+
           <p>Status: {success.status}</p>
-          <p>Estimated total: ₹{success.estimated_total}</p>
+          <p>
+            Estimated total: ₹{success.estimated_total}
+          </p>
+
+          {advancePaymentRequired && (
+            <p className="muted">
+              Please complete the advance payment below.
+              Provider matching will begin after successful payment
+              confirmation.
+            </p>
+          )}
+
+          {success.payment_mode === "online" && (
+            <CustomerPaymentPanel bookingId={success.id} />
+          )}
+
           <div className="booking-actions">
             <Button to="/bookings">View my bookings</Button>
-            <Button variant="ghost" onClick={onClose}>Close</Button>
+            <Button variant="ghost" onClick={onClose}>
+              Close
+            </Button>
           </div>
         </section>
       </div>
@@ -266,6 +323,29 @@ export default function BookingForm({
                     ))}
                   </select>
                 </label>
+                <div className="address-location-control">
+  <Button
+    type="button"
+    size="small"
+    variant="ghost"
+    onClick={handleCaptureLocation}
+    disabled={busy || locating}
+  >
+    {locating ? "Getting location…" : "Use my current location"}
+  </Button>
+
+  {addressForm.latitude !== null &&
+  addressForm.longitude !== null ? (
+    <p className="profile-field-help" role="status">
+      Location captured: {Number(addressForm.latitude).toFixed(6)},{" "}
+      {Number(addressForm.longitude).toFixed(6)}
+    </p>
+  ) : (
+    <p className="profile-field-help">
+      Optional: capture GPS coordinates at the service address.
+    </p>
+  )}
+</div>
 
                 {!cityId && (
                   <p className="muted">Select a city in the page header first.</p>

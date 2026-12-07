@@ -7,6 +7,8 @@ import {
   getCancelReasons,
 } from "../api/bookings";
 import Spinner from "../components/Spinner";
+import CustomerPaymentPanel from "../components/CustomerPaymentPanel";
+import CustomerReviewSection from "../components/CustomerReviewSection";
 
 function formatDate(value) {
   if (!value) return "Not available";
@@ -263,6 +265,10 @@ export default function BookingDetail() {
             )}
           </section>
 
+          {booking.status === "completed" && (
+            <CustomerReviewSection bookingId={booking.id} />
+          )}
+
           {booking.start_code && (
             <section className="booking-detail-card booking-start-code">
               <h2>Service start code</h2>
@@ -330,6 +336,8 @@ export default function BookingDetail() {
         </div>
 
         <aside className="booking-detail-sidebar">
+          <CustomerPaymentPanel bookingId={booking.id} />
+
           <section className="booking-detail-card">
             <h2>Price summary</h2>
 
@@ -366,10 +374,7 @@ export default function BookingDetail() {
                     : booking.payment_mode || "Not available"}
               </strong>
             </p>
-            <p className="muted booking-payment-note">
-              This is the estimated booking amount. Payment status and invoice
-              details are not currently provided by this API.
-            </p>
+
           </section>
 
           {booking.can_cancel && (
