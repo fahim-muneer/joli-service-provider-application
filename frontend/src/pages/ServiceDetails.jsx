@@ -17,6 +17,8 @@ import Spinner from "../components/Spinner";
 import { useAuth } from "../context/useAuth";
 import { useLocation } from "../context/useLocation";
 import { getErrorMessage } from "../utils/errors";
+import PublicServiceReviews from "../components/PublicServiceReviews";
+
 
 const PAGE_SIZE = 10;
 
@@ -409,6 +411,12 @@ export default function ServiceDetails() {
           Try another city.
         </p>
       )}
+
+      {/* Public customer reviews */}
+    <PublicServiceReviews
+  key={s.id}
+  serviceId={s.id}
+/>
 
       {/* Provider filters */}
       <h2 className="section-title">Choose a provider</h2>

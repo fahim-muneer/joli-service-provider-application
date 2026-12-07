@@ -132,9 +132,11 @@ class CalendarTests(AvailabilityTestCase):
         by_date = {x["date"]: x for x in days}
         self.assertEqual(by_date[d.isoformat()], {"date": d.isoformat(), "status": "available", "slots": 8, "price": "500.00"})
         today = timezone.localdate()
-        if today.day > 1:
-            self.assertEqual(by_date[today.replace(day=1).isoformat()]["status"], "past")
-            self.assertIsNone(by_date[today.replace(day=1).isoformat()]["price"])
+        if (d.year, d.month) == (today.year, today.month) and today.day > 1:
+            first_day = today.replace(day=1).isoformat()
+            self.assertEqual(by_date[first_day]["status"], "past")
+            self.assertIsNone(by_date[first_day]["price"])
+
 
     def test_days_without_providers_are_unavailable(self):
         d = day(3)

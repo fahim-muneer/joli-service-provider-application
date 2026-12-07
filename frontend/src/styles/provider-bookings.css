@@ -256,3 +256,44 @@
     flex-wrap: wrap;
   }
 }
+.provider-booking__completion-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 680px;
+}
+
+.provider-booking__completion-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.provider-booking__completion-form label {
+  display: grid;
+  gap: 0.4rem;
+  color: var(--header-letters);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.provider-booking__completion-form input,
+.provider-booking__completion-form textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--soft-border);
+  border-radius: 0;
+  background: #fff;
+  color: var(--header-letters);
+  font: inherit;
+}
+
+.provider-booking__completion-form textarea {
+  resize: vertical;
+}
+
+@media (max-width: 600px) {
+  .provider-booking__completion-grid {
+    grid-template-columns: 1fr;
+  }
+}

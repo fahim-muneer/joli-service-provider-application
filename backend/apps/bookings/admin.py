@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Booking, BookingRequest, BookingStatusLog
+from .models import Booking, BookingCompletionReport, BookingRequest, BookingStatusLog
 
 
 class RequestInline(admin.TabularInline):
@@ -15,6 +15,17 @@ class BookingAdmin(admin.ModelAdmin):
     list_filter = ("status", "payment_mode")
     search_fields = ("reference", "customer__phone", "service_name")
     inlines = [RequestInline]
+
+
+@admin.register(BookingCompletionReport)
+class BookingCompletionReportAdmin(admin.ModelAdmin):
+    list_display = ("booking", "provider", "service_subtotal", "tax_amount", "status", "submitted_at")
+    list_filter = ("status",)
+    search_fields = ("booking__reference",)
+    readonly_fields = tuple(f.name for f in BookingCompletionReport._meta.fields)
+
+    def has_add_permission(self, request):
+        return False
 
 
 admin.site.register(BookingStatusLog)

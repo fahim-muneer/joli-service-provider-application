@@ -1,7 +1,8 @@
 from django.utils import timezone
 from rest_framework import serializers
-
+from decimal import Decimal
 from apps.locations.models import CustomerAddress
+from apps.payments.models import Payment
 from apps.providers.models import ProviderProfile
 from apps.services.models import Service
 
@@ -14,6 +15,7 @@ from .models import (
     BookingRequest,
     BookingStatusLog,
     CancelReason,
+    BookingCompletionReport,
 )
 
 
@@ -73,6 +75,7 @@ class BookingSerializer(serializers.ModelSerializer):
     can_cancel = serializers.SerializerMethodField()
     free_cancellation_until = serializers.SerializerMethodField()
     cancellation = serializers.SerializerMethodField()
+    payment = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -80,7 +83,7 @@ class BookingSerializer(serializers.ModelSerializer):
             "id", "reference", "status", "service", "scheduled_at", "ends_at", "duration_minutes",
             "item_count", "customer_notes", "payment_mode", "unit_price", "discount_amount",
             "estimated_total", "currency", "address", "provider", "pending_offers",
-            "start_code", "can_cancel", "free_cancellation_until", "cancellation",
+            "payment", "start_code", "can_cancel", "free_cancellation_until", "cancellation",
             "accepted_at", "started_at", "completed_at", "created_at", "status_history",
         ]
         read_only_fields = fields
@@ -99,6 +102,24 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def get_cancellation(self, obj):
         return _cancellation(obj)
+
+    def get_payment(self, obj):
+        """The payment plan and the payment the customer should make next (so the app can start checkout)."""
+        plan = getattr(obj, "payment_plan", None)
+        if plan is None:
+            return None
+        open_statuses = (Payment.Status.PENDING, Payment.Status.PROCESSING, Payment.Status.AUTHORIZED)
+        pending = next((p for p in obj.payments.all() if p.status in open_statuses), None)
+        return {
+            "mode": plan.mode,
+            "required_advance": str(plan.required_advance),
+            "estimated_balance": str(plan.estimated_balance),
+            "cash_allowed": plan.cash_allowed,
+            "pending_payment": None if pending is None else {
+                "id": pending.pk, "purpose": pending.purpose, "method": pending.method,
+                "amount": str(pending.amount), "status": pending.status,
+            },
+        }
 
     def get_service(self, obj):
         return {"id": obj.service_id, "name": obj.service_name}
@@ -231,13 +252,110 @@ class StartSerializer(serializers.Serializer):
 
 
 class CompleteSerializer(serializers.Serializer):
-    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    service_subtotal = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0"),
+    )
+    discount_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0"),
+        required=False,
+        default=0,
+    )
+    tax_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0"),
+        required=False,
+        default=0,
+    )
+    work_description = serializers.CharField(
+        max_length=5000,
+    )
+    note = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+    def validate(self, attrs):
+        if attrs["discount_amount"] > attrs["service_subtotal"]:
+            raise serializers.ValidationError({
+                "discount_amount": "Discount cannot exceed the service subtotal."
+            })
+        return attrs
+
+
+class CompletionReportSerializer(serializers.ModelSerializer):
+    approved_service_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+    )
+    total_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        read_only=True,
+    )
+
+    class Meta:
+        model = BookingCompletionReport
+        fields = [
+            "id",
+            "booking",
+            "provider",
+            "service_subtotal",
+            "discount_amount",
+            "approved_service_amount",
+            "tax_amount",
+            "total_amount",
+            "work_description",
+            "provider_note",
+            "status",
+            "review_note",
+            "submitted_at",
+            "reviewed_at",
+        ]
+        read_only_fields = fields
+
+
+class CompletionReportApproveSerializer(serializers.Serializer):
+    review_note = serializers.CharField(
+        max_length=1000,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+
+class CompletionReportRejectSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        max_length=1000,
+        required=True,
+        allow_blank=False,
+        trim_whitespace=True,
+    )
+
+    def validate_reason(self, value):
+        if not value.strip():
+            raise serializers.ValidationError(
+                "A rejection reason is required."
+            )
+        return value.strip()
+
 
 
 def reasons_payload():
     """For the cancel popups: the allowed reasons per role."""
+
     def as_list(codes):
-        return [{"code": c.value, "label": c.label} for c in codes]
+        return [
+            {"code": code.value, "label": code.label}
+            for code in codes
+        ]
 
     return {
         "customer": as_list(CUSTOMER_REASONS),

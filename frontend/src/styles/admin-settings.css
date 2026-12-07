@@ -1,0 +1,255 @@
+.admin-settings {
+  display: grid;
+  gap: 1.2rem;
+  color: var(--p-text);
+}
+
+.admin-settings .page-head {
+  margin-bottom: 0;
+}
+
+.settings-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--p-border);
+}
+
+.settings-tabs button {
+  padding: 0.8rem 1.1rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--p-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-tabs button.is-active {
+  color: var(--p-primary);
+  border-bottom-color: var(--p-primary);
+}
+
+.settings-section {
+  display: grid;
+  gap: 1rem;
+}
+
+.settings-section__head,
+.settings-form__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.settings-section__head h2,
+.settings-form__heading h3,
+.settings-history h3 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.settings-section__head p,
+.settings-form__heading p {
+  margin: 0.3rem 0 0;
+  color: var(--p-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.settings-policy-list {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.settings-policy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.1rem;
+  background: #fff;
+  border: 1px solid var(--p-border);
+  box-shadow: var(--p-shadow);
+}
+
+.settings-policy__main {
+  min-width: 0;
+}
+
+.settings-policy__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.settings-policy__title h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.settings-policy p {
+  margin: 0.35rem 0 0;
+  color: var(--p-muted);
+  font-size: 13px;
+}
+
+.settings-status {
+  display: inline-block;
+  padding: 0.2rem 0.5rem;
+  background: #eef1f6;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.settings-status--active {
+  background: #e1f3ea;
+  color: #1c7a52;
+}
+
+.settings-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  padding: 1.2rem;
+  background: #fff;
+  border: 1px solid var(--p-border);
+  box-shadow: var(--p-shadow);
+}
+
+.settings-form__heading {
+  grid-column: 1 / -1;
+}
+
+.settings-form label:not(.settings-check) {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+  color: var(--p-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-form input:not([type="checkbox"]),
+.settings-form select,
+.settings-form textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--p-input-border);
+  border-radius: 0;
+  background: #fff;
+  color: var(--p-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.settings-form textarea {
+  resize: vertical;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 40px;
+  color: var(--p-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--p-primary);
+}
+
+.settings-form__actions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding-top: 0.3rem;
+}
+
+.settings-form .btn,
+.settings-policy .btn {
+  border-radius: 0;
+}
+
+.settings-history {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 0.5rem;
+}
+
+.settings-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: #fff;
+  border: 1px solid var(--p-border);
+  box-shadow: var(--p-shadow);
+}
+
+.settings-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.settings-table th {
+  padding: 0.75rem 0.85rem;
+  background: #f6f8fb;
+  color: var(--p-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.settings-table td {
+  padding: 0.8rem 0.85rem;
+  border-top: 1px solid var(--p-border);
+}
+
+.settings-notice {
+  padding: 0.7rem 0.9rem;
+  border: 1px solid #b7dfc8;
+  background: #eaf7ef;
+  color: #17643e;
+  font-size: 13px;
+}
+
+.settings-empty {
+  padding: 1rem;
+  border: 1px dashed var(--p-border);
+  color: var(--p-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 700px) {
+  .settings-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-form__heading,
+  .settings-form__actions {
+    grid-column: 1;
+  }
+
+  .settings-section__head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .settings-policy {
+    align-items: flex-start;
+  }
+}

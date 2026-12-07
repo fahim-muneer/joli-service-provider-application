@@ -1,6 +1,7 @@
 """Read-only queries for bookings."""
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import Booking, BookingRequest
@@ -19,9 +20,9 @@ def provider_conflicts(provider_id, start, minutes, *, exclude_booking_id=None):
 
 
 def _detail(qs):
-    return qs.select_related("service", "customer", "assigned_provider", "assigned_provider__user").prefetch_related(
-        "status_logs", "requests"
-    )
+    return qs.select_related(
+        "service", "customer", "assigned_provider", "assigned_provider__user", "payment_plan"
+    ).prefetch_related("status_logs", "requests", "payments")
 
 
 # ---- customer ----
@@ -42,8 +43,8 @@ def apply_scope(qs, scope):
 
 def list_customer_bookings(user, *, status=None, scope=None):
     qs = Booking.objects.filter(customer=user).select_related(
-        "service", "assigned_provider", "assigned_provider__user"
-    ).prefetch_related("requests")
+        "service", "assigned_provider", "assigned_provider__user", "payment_plan"
+    ).prefetch_related("requests", "payments")
     qs = qs.filter(status=status) if status else qs
     return apply_scope(qs, scope)
 
@@ -83,9 +84,9 @@ def get_provider_booking(provider, pk) -> Booking | None:
 # ---- admin ----
 
 def list_all_bookings(*, status=None, search=None):
-    from django.db.models import Q
-
-    qs = Booking.objects.select_related("service", "customer", "assigned_provider", "assigned_provider__user")
+    qs = Booking.objects.select_related(
+        "service", "customer", "assigned_provider", "assigned_provider__user", "payment_plan"
+    ).prefetch_related("payments")
     if status:
         qs = qs.filter(status=status)
     if search:

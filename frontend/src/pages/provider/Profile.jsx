@@ -1,12 +1,15 @@
 
 import { useState } from "react";
 import { getMe, updateMe } from "../../api/provider";
+import { getProfile } from "../../api/auth";
 import Button from "../../components/Button";
 import AccountCard from "../../components/portal/AccountCard";
+import PersonalDetailsForm from "../../components/portal/PersonalDetailsForm";
 import ErrorMessage from "../../components/ErrorMessage";
 import Spinner from "../../components/Spinner";
 import { useLoad } from "../../hooks";
 import { getErrorMessage } from "../../utils/errors";
+import "../../styles/my-profile.css";
 
 function getProfileForm(profile) {
   return {
@@ -19,45 +22,53 @@ function getProfileForm(profile) {
 
 export default function Profile() {
   const me = useLoad(getMe);
+  const personal = useLoad(getProfile);
 
   const [formOverride, setFormOverride] = useState(null);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  // Use API data initially; use edited values after the user makes changes.
-  const form = formOverride ?? getProfileForm(me.data);
-
-  if (me.status === "loading") {
+  if (me.status === "loading" || personal.status === "loading") {
     return <Spinner />;
   }
 
-  if (me.status === "error") {
+  if (me.status === "error" || personal.status === "error") {
     return (
       <section className="panel">
-        <ErrorMessage message={me.error} onRetry={me.reload} />
+        {me.status === "error" ? (
+          <ErrorMessage message={me.error} onRetry={me.reload} />
+        ) : (
+          <ErrorMessage
+            message={personal.error}
+            onRetry={personal.reload}
+          />
+        )}
       </section>
     );
   }
 
-  const update = (field) => (e) => {
+  const form = formOverride ?? getProfileForm(me.data);
+
+  const update = (field) => (event) => {
     setSaved(false);
 
     setFormOverride((current) => ({
       ...(current ?? getProfileForm(me.data)),
-      [field]: e.target.value,
+      [field]: event.target.value,
     }));
   };
 
-  async function handleSubmit(e) {
-    e.preventDefault();
+  async function handleSubmit(event) {
+    event.preventDefault();
 
     setError("");
+    setSaved(false);
     setBusy(true);
 
     try {
       const body = {
-        business_name: form.business_name,
+        business_name: form.business_name.trim(),
         bio: form.bio,
         languages: form.languages
           .split(",")
@@ -66,7 +77,14 @@ export default function Profile() {
       };
 
       if (form.experience_years !== "") {
-        body.experience_years = Number(form.experience_years);
+        const years = Number(form.experience_years);
+
+        if (!Number.isInteger(years) || years < 0 || years > 80) {
+          setError("Experience must be a whole number between 0 and 80.");
+          return;
+        }
+
+        body.experience_years = years;
       }
 
       const updatedProfile = await updateMe(body);
@@ -83,61 +101,73 @@ export default function Profile() {
 
   return (
     <AccountCard>
-      <p className="muted">
-        {me.data.full_name} · {me.data.phone} · {me.data.email}
-      </p>
+      <PersonalDetailsForm profile={personal.data} />
 
-      <form className="form" onSubmit={handleSubmit}>
-        <label>
-          Business name
-          <input
-            value={form.business_name}
-            onChange={update("business_name")}
-            maxLength={150}
-          />
-        </label>
-
-        <label>
-          About you
-          <textarea
-            rows={4}
-            value={form.bio}
-            onChange={update("bio")}
-          />
-        </label>
-
-        <label>
-          Years of experience
-          <input
-            type="number"
-            min="0"
-            max="80"
-            value={form.experience_years}
-            onChange={update("experience_years")}
-          />
-        </label>
-
-        <label>
-          Languages (comma separated)
-          <input
-            value={form.languages}
-            onChange={update("languages")}
-            placeholder="English, Hindi, Kannada"
-          />
-        </label>
-
-        {saved && (
-          <p className="notice" role="status">
-            Saved.
+      <section className="provider-profile-section">
+        <div className="provider-profile-section__heading">
+          <h2>Professional details</h2>
+          <p>
+            These details help customers understand your services
+            and professional experience.
           </p>
-        )}
+        </div>
 
-        <ErrorMessage message={error} />
+        <form className="form" onSubmit={handleSubmit}>
+          <label>
+            Business name
+            <input
+              value={form.business_name}
+              onChange={update("business_name")}
+              maxLength={150}
+            />
+          </label>
 
-        <Button type="submit" disabled={busy}>
-          {busy ? "Saving…" : "Save"}
-        </Button>
-      </form>
+          <label>
+            About you
+            <textarea
+              rows={4}
+              value={form.bio}
+              onChange={update("bio")}
+            />
+          </label>
+
+          <label>
+            Years of experience
+            <input
+              type="number"
+              min="0"
+              max="80"
+              step="1"
+              value={form.experience_years}
+              onChange={update("experience_years")}
+            />
+          </label>
+
+          <label>
+            Languages
+            <input
+              value={form.languages}
+              onChange={update("languages")}
+              placeholder="English, Hindi, Kannada"
+            />
+            <small className="profile-field-help">
+              Separate languages with commas.
+            </small>
+          </label>
+
+          {saved && (
+            <p className="profile-success" role="status">
+              Professional details saved successfully.
+            </p>
+          )}
+
+          <ErrorMessage message={error} />
+
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving…" : "Save professional details"}
+          </Button>
+        </form>
+      </section>
     </AccountCard>
   );
 }

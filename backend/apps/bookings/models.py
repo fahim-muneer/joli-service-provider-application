@@ -172,3 +172,109 @@ class BookingStatusLog(models.Model):
     class Meta:
         db_table = "booking_status_logs"
         ordering = ["changed_at", "id"]
+
+
+
+class BookingCompletionReport(models.Model):
+    """Provider-submitted final service report, reviewed by an admin."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    booking = models.ForeignKey(
+        Booking,
+        on_delete=models.PROTECT,
+        related_name="completion_reports",
+    )
+    provider = models.ForeignKey(
+        "providers.ProviderProfile",
+        on_delete=models.PROTECT,
+        related_name="completion_reports",
+    )
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="submitted_completion_reports",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_completion_reports",
+    )
+
+    # Final amounts submitted by the provider.
+    service_subtotal = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+    )
+    discount_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+    )
+    tax_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+    )
+
+    work_description = models.TextField()
+    provider_note = models.TextField(blank=True)
+
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+
+    review_note = models.TextField(blank=True)
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "booking_completion_reports"
+        ordering = ["-submitted_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(service_subtotal__gte=0),
+                name="completion_subtotal_nonnegative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(discount_amount__gte=0),
+                name="completion_discount_nonnegative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(tax_amount__gte=0),
+                name="completion_tax_nonnegative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(discount_amount__lte=models.F("service_subtotal")),
+                name="completion_discount_within_subtotal",
+            ),
+            models.UniqueConstraint(
+                fields=["booking"],
+                condition=models.Q(status="pending"),
+                name="uniq_pending_completion_report",
+            ),
+            models.UniqueConstraint(
+                fields=["booking"],
+                condition=models.Q(status="approved"),
+                name="uniq_approved_completion_report",
+            ),
+        ]
+
+    @property
+    def approved_service_amount(self):
+        return self.service_subtotal - self.discount_amount
+
+    @property
+    def total_amount(self):
+        return self.approved_service_amount + self.tax_amount
+
+    def __str__(self):
+        return f"Completion report for booking {self.booking_id} ({self.status})"

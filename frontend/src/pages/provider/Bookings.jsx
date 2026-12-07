@@ -75,6 +75,7 @@ function getCustomerPhone(customer) {
   if (typeof customer === "object" && customer) {
     return customer.phone || customer.mobile_number || "";
   }
+
   return "";
 }
 
@@ -100,22 +101,49 @@ function addressLines(value) {
     .filter(Boolean);
 }
 
+const emptyCompletionForm = {
+  service_subtotal: "",
+  discount_amount: "0.00",
+  tax_amount: "0.00",
+  work_description: "",
+  note: "",
+};
+
 function BookingCard({
   booking,
-  reasons,
   busy,
   startCode,
-  completionNote,
-  cancelForm,
+  completionForm,
+  submittedReport,
   onStartCodeChange,
-  onCompletionNoteChange,
-  onCancelFormChange,
+  onCompletionFormChange,
   onStart,
   onComplete,
-  onCancel,
 }) {
   const customer = booking.customer;
   const address = addressLines(booking.address);
+const latitude = booking.address?.latitude;
+const longitude = booking.address?.longitude;
+
+const hasCoordinates =
+  latitude !== null &&
+  latitude !== undefined &&
+  latitude !== "" &&
+  longitude !== null &&
+  longitude !== undefined &&
+  longitude !== "" &&
+  Number.isFinite(Number(latitude)) &&
+  Number.isFinite(Number(longitude)) &&
+  Number(latitude) >= -90 &&
+  Number(latitude) <= 90 &&
+  Number(longitude) >= -180 &&
+  Number(longitude) <= 180;
+
+const directionsUrl = hasCoordinates
+  ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      `${latitude},${longitude}`
+    )}`
+  : null;
 
   return (
     <article className="provider-booking">
@@ -124,7 +152,9 @@ function BookingCard({
           <p className="provider-booking__reference">
             Reference: {booking.reference || booking.id}
           </p>
+
           <h2>{getServiceName(booking.service)}</h2>
+
           <p className="provider-booking__customer">
             Customer: <strong>{getCustomerName(customer)}</strong>
             {getCustomerPhone(customer) && (
@@ -145,10 +175,12 @@ function BookingCard({
           <span>Scheduled date</span>
           <strong>{formatDate(booking.scheduled_at)}</strong>
         </div>
+
         <div>
           <span>Expected end</span>
           <strong>{formatDate(booking.ends_at)}</strong>
         </div>
+
         <div>
           <span>Duration</span>
           <strong>
@@ -157,16 +189,19 @@ function BookingCard({
               : "Not available"}
           </strong>
         </div>
+
         <div>
           <span>Items</span>
           <strong>{booking.item_count ?? "Not available"}</strong>
         </div>
+
         <div>
           <span>Estimated amount</span>
           <strong>
             {formatMoney(booking.estimated_total, booking.currency)}
           </strong>
         </div>
+
         <div>
           <span>Payment method</span>
           <strong>
@@ -180,15 +215,34 @@ function BookingCard({
       </div>
 
       <div className="provider-booking__section">
-        <h3>Service address</h3>
-        {address.length ? (
-          <p>{address.join(", ")}</p>
-        ) : (
-          <p className="provider-booking__muted">
-            Address information is not available.
-          </p>
-        )}
-      </div>
+  <h3>Service address</h3>
+
+  {address.length ? (
+    <p>{address.join(", ")}</p>
+  ) : (
+    <p className="provider-booking__muted">
+      Address information is not available.
+    </p>
+  )}
+
+  {directionsUrl && (
+    <p>
+      <a
+        href={directionsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Get Directions
+      </a>
+    </p>
+  )}
+
+  {!directionsUrl && (
+    <p className="provider-booking__muted">
+      Map coordinates are not available for this address.
+    </p>
+  )}
+</div>
 
       {booking.customer_notes && (
         <div className="provider-booking__section">
@@ -203,7 +257,10 @@ function BookingCard({
 
           {booking.can_start ? (
             <>
-              <p>Ask the customer for their six-digit service start code.</p>
+              <p>
+                Ask the customer for their six-digit service start code.
+              </p>
+
               <form
                 className="provider-booking__action-form"
                 onSubmit={(event) => {
@@ -213,6 +270,7 @@ function BookingCard({
               >
                 <label>
                   Customer's six-digit code
+
                   <input
                     type="text"
                     inputMode="numeric"
@@ -231,6 +289,7 @@ function BookingCard({
                     disabled={busy}
                   />
                 </label>
+
                 <Button
                   type="submit"
                   disabled={busy || startCode.length !== 6}
@@ -242,6 +301,7 @@ function BookingCard({
           ) : (
             <p className="provider-booking__muted">
               The service cannot be started yet.
+
               {booking.start_opens_at
                 ? ` Start is available from ${formatDate(booking.start_opens_at)}.`
                 : " Please check the scheduled time."}
@@ -252,82 +312,148 @@ function BookingCard({
 
       {booking.status === "in_progress" && (
         <div className="provider-booking__action">
-          <h3>Complete this service</h3>
-          <label>
-            Completion note (optional)
-            <textarea
-              rows={2}
-              maxLength={500}
-              value={completionNote}
-              onChange={(event) =>
-                onCompletionNoteChange(booking.id, event.target.value)
-              }
-              placeholder="Add a short completion note"
-              disabled={busy}
-            />
-          </label>
-          <Button disabled={busy} onClick={() => onComplete(booking.id)}>
-            {busy ? "Completing…" : "Mark as completed"}
-          </Button>
-        </div>
-      )}
+          {submittedReport ? (
+            <>
+              <h3>Completion report submitted</h3>
 
-      {booking.can_cancel && (
-        <div className="provider-booking__action provider-booking__cancel">
-          <h3>Cancel accepted booking</h3>
-          <form
-            className="provider-booking__cancel-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              onCancel(booking.id);
-            }}
-          >
-            <label>
-              Cancellation reason
-              <select
-                value={cancelForm.reason_code}
-                onChange={(event) =>
-                  onCancelFormChange(booking.id, {
-                    ...cancelForm,
-                    reason_code: event.target.value,
-                  })
-                }
-                required
-                disabled={busy}
+              <p>
+                Your report has been submitted and is awaiting admin review.
+              </p>
+
+              <p>
+                Report amount:{" "}
+                <strong>
+                  {formatMoney(
+                    submittedReport.total_amount,
+                    booking.currency
+                  )}
+                </strong>
+              </p>
+
+              <p className="provider-booking__muted">
+                The booking will be marked completed after admin approval.
+              </p>
+            </>
+          ) : (
+            <>
+              <h3>Submit completion report</h3>
+
+              <p>
+                Enter the final service amount and describe the work
+                completed. Your report will be reviewed by the Joli admin
+                team before the booking is marked completed.
+              </p>
+
+              <form
+                className="provider-booking__completion-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  onComplete(booking.id);
+                }}
               >
-                <option value="">Select a reason</option>
-                {reasons.map((reason) => (
-                  <option key={reason.code} value={reason.code}>
-                    {reason.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <div className="provider-booking__completion-grid">
+                  <label>
+                    Service subtotal (₹)
 
-            <label>
-              Additional note (optional)
-              <textarea
-                rows={2}
-                maxLength={500}
-                value={cancelForm.note}
-                onChange={(event) =>
-                  onCancelFormChange(booking.id, {
-                    ...cancelForm,
-                    note: event.target.value,
-                  })
-                }
-                placeholder="Explain the reason, if needed"
-                disabled={busy}
-              />
-            </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={completionForm.service_subtotal}
+                      onChange={(event) =>
+                        onCompletionFormChange(booking.id, {
+                          ...completionForm,
+                          service_subtotal: event.target.value,
+                        })
+                      }
+                      placeholder="1500.00"
+                      required
+                      disabled={busy}
+                    />
+                  </label>
 
-            <Button
-              type="submit"
-              disabled={busy || !cancelForm.reason_code}
-            >
-              {busy ? "Cancelling…" : "Confirm cancellation"}
-            </Button>
-          </form>
+                  <label>
+                    Discount (₹)
+
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={completionForm.discount_amount}
+                      onChange={(event) =>
+                        onCompletionFormChange(booking.id, {
+                          ...completionForm,
+                          discount_amount: event.target.value,
+                        })
+                      }
+                      required
+                      disabled={busy}
+                    />
+                  </label>
+
+                  <label>
+                    Tax (₹)
+
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={completionForm.tax_amount}
+                      onChange={(event) =>
+                        onCompletionFormChange(booking.id, {
+                          ...completionForm,
+                          tax_amount: event.target.value,
+                        })
+                      }
+                      required
+                      disabled={busy}
+                    />
+                  </label>
+                </div>
+
+                <label>
+                  Work description
+
+                  <textarea
+                    rows={4}
+                    maxLength={5000}
+                    value={completionForm.work_description}
+                    onChange={(event) =>
+                      onCompletionFormChange(booking.id, {
+                        ...completionForm,
+                        work_description: event.target.value,
+                      })
+                    }
+                    placeholder="Describe the work completed, materials used, and any relevant details."
+                    required
+                    disabled={busy}
+                  />
+                </label>
+
+                <label>
+                  Additional note for admin (optional)
+
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={completionForm.note}
+                    onChange={(event) =>
+                      onCompletionFormChange(booking.id, {
+                        ...completionForm,
+                        note: event.target.value,
+                      })
+                    }
+                    placeholder="Any additional information for the admin"
+                    disabled={busy}
+                  />
+                </label>
+
+                <Button type="submit" disabled={busy}>
+                  {busy ? "Submitting report…" : "Submit completion report"}
+                </Button>
+              </form>
+            </>
+          )}
         </div>
       )}
     </article>
@@ -338,16 +464,23 @@ export default function ProviderBookings() {
   const [scope, setScope] = useState("upcoming");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
+
   const [bookings, setBookings] = useState([]);
+
   const [pagination, setPagination] = useState({
     next: null,
     previous: null,
     count: 0,
   });
+
   const [reasons, setReasons] = useState([]);
+
   const [startCodes, setStartCodes] = useState({});
-  const [completionNotes, setCompletionNotes] = useState({});
+  const [completionForms, setCompletionForms] = useState({});
+  const [submittedReports, setSubmittedReports] = useState({});
+
   const [cancelForms, setCancelForms] = useState({});
+
   const [busyId, setBusyId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -358,8 +491,6 @@ export default function ProviderBookings() {
     let isActive = true;
 
     async function fetchBookings() {
-      // Defer these state updates so they don't run synchronously
-      // inside the effect.
       await Promise.resolve();
 
       if (!isActive) return;
@@ -369,7 +500,10 @@ export default function ProviderBookings() {
 
       try {
         const params = { scope, page };
-        if (status) params.status = status;
+
+        if (status) {
+          params.status = status;
+        }
 
         const [bookingData, reasonData] = await Promise.all([
           listProviderBookings(params),
@@ -383,11 +517,13 @@ export default function ProviderBookings() {
           : bookingData?.results || [];
 
         setBookings(results);
+
         setPagination({
           next: bookingData?.next || null,
           previous: bookingData?.previous || null,
           count: bookingData?.count ?? results.length,
         });
+
         setReasons(reasonData?.provider || []);
       } catch (err) {
         if (isActive) {
@@ -408,7 +544,10 @@ export default function ProviderBookings() {
   }, [scope, status, page, reloadKey]);
 
   function updateById(setter, id, value) {
-    setter((current) => ({ ...current, [id]: value }));
+    setter((current) => ({
+      ...current,
+      [id]: value,
+    }));
   }
 
   async function runAction(id, action) {
@@ -416,40 +555,105 @@ export default function ProviderBookings() {
     setActionError("");
 
     try {
-      await action();
-      setStartCodes((current) => ({ ...current, [id]: "" }));
-      setCompletionNotes((current) => ({ ...current, [id]: "" }));
+      const result = await action();
+
+      setStartCodes((current) => ({
+        ...current,
+        [id]: "",
+      }));
+
       setCancelForms((current) => ({
         ...current,
-        [id]: { reason_code: "", note: "" },
+        [id]: {
+          reason_code: "",
+          note: "",
+        },
       }));
+
       setReloadKey((current) => current + 1);
+
+      return result;
     } catch (err) {
       setActionError(getErrorMessage(err));
+      return null;
     } finally {
       setBusyId(null);
     }
   }
 
-  function handleStart(id) {
+  async function handleStart(id) {
     const code = startCodes[id] || "";
 
     if (!/^\d{6}$/.test(code)) {
-      setActionError("Enter the six-digit code provided by the customer.");
+      setActionError(
+        "Enter the six-digit code provided by the customer."
+      );
       return;
     }
 
-    runAction(id, () => startProviderBooking(id, code));
+    await runAction(id, () => startProviderBooking(id, code));
   }
 
-  function handleComplete(id) {
-    runAction(id, () =>
-      completeProviderBooking(id, completionNotes[id] || "")
+  async function handleComplete(id) {
+    const form = completionForms[id] || emptyCompletionForm;
+
+    const subtotal = Number(form.service_subtotal);
+    const discount = Number(form.discount_amount);
+    const tax = Number(form.tax_amount);
+
+    if (
+      form.service_subtotal === "" ||
+      !Number.isFinite(subtotal) ||
+      subtotal < 0
+    ) {
+      setActionError("Enter a valid service subtotal.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(discount) ||
+      discount < 0 ||
+      discount > subtotal
+    ) {
+      setActionError(
+        "Discount must be between zero and the service subtotal."
+      );
+      return;
+    }
+
+    if (!Number.isFinite(tax) || tax < 0) {
+      setActionError("Enter a valid tax amount.");
+      return;
+    }
+
+    if (!form.work_description.trim()) {
+      setActionError("Please describe the work completed.");
+      return;
+    }
+
+    const result = await runAction(id, () =>
+      completeProviderBooking(id, {
+        service_subtotal: subtotal.toFixed(2),
+        discount_amount: discount.toFixed(2),
+        tax_amount: tax.toFixed(2),
+        work_description: form.work_description.trim(),
+        note: form.note.trim(),
+      })
     );
+
+    if (result) {
+      setSubmittedReports((current) => ({
+        ...current,
+        [id]: result,
+      }));
+    }
   }
 
   function handleCancel(id) {
-    const form = cancelForms[id] || { reason_code: "", note: "" };
+    const form = cancelForms[id] || {
+      reason_code: "",
+      note: "",
+    };
 
     if (!form.reason_code) {
       setActionError("Please select a cancellation reason.");
@@ -509,6 +713,7 @@ export default function ProviderBookings() {
           >
             Upcoming
           </button>
+
           <button
             type="button"
             className={scope === "history" ? "is-active" : ""}
@@ -520,6 +725,7 @@ export default function ProviderBookings() {
 
         <label className="provider-bookings-filter">
           Status
+
           <select
             value={status}
             onChange={(event) => changeStatus(event.target.value)}
@@ -542,6 +748,7 @@ export default function ProviderBookings() {
       {!loading && bookings.length === 0 && !error && (
         <div className="provider-bookings-empty">
           <h3>No bookings found</h3>
+
           <p>
             {scope === "upcoming"
               ? "Bookings you accept will appear here."
@@ -558,15 +765,21 @@ export default function ProviderBookings() {
             reasons={reasons}
             busy={busyId === booking.id}
             startCode={startCodes[booking.id] || ""}
-            completionNote={completionNotes[booking.id] || ""}
+            completionForm={
+              completionForms[booking.id] || emptyCompletionForm
+            }
+            submittedReport={submittedReports[booking.id]}
             cancelForm={
-              cancelForms[booking.id] || { reason_code: "", note: "" }
+              cancelForms[booking.id] || {
+                reason_code: "",
+                note: "",
+              }
             }
             onStartCodeChange={(id, value) =>
               updateById(setStartCodes, id, value)
             }
-            onCompletionNoteChange={(id, value) =>
-              updateById(setCompletionNotes, id, value)
+            onCompletionFormChange={(id, value) =>
+              updateById(setCompletionForms, id, value)
             }
             onCancelFormChange={(id, value) =>
               updateById(setCancelForms, id, value)
@@ -582,11 +795,15 @@ export default function ProviderBookings() {
         <div className="provider-bookings-pagination">
           <Button
             disabled={!pagination.previous || loading}
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            onClick={() =>
+              setPage((current) => Math.max(1, current - 1))
+            }
           >
             Previous
           </Button>
+
           <span>{pagination.count} booking(s)</span>
+
           <Button
             disabled={!pagination.next || loading}
             onClick={() => setPage((current) => current + 1)}

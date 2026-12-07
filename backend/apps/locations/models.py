@@ -3,7 +3,10 @@ from django.core.validators import MaxValueValidator, MinValueValidator, RegexVa
 from django.db import models
 from django.db.models import Q
 
-pincode_validator = RegexValidator(r"^\d{6}$", "Enter a valid 6-digit pincode.")
+pincode_validator = RegexValidator(
+    regex=r"^[1-9][0-9]{5}$",
+    message="Enter a valid 6-digit Indian PIN code.",
+)
 
 
 class City(models.Model):
