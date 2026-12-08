@@ -25,16 +25,15 @@ for setting_name in ("NAME", "USER", "PASSWORD", "HOST"):
             f"Production requires the database setting {setting_name}."
         )
 
-
-# Production email must use authenticated SMTP.
-if EMAIL_BACKEND != "django.core.mail.backends.smtp.EmailBackend":
+# Production email must use Brevo HTTPS API.
+if EMAIL_BACKEND != "apps.authentication.email_backend.BrevoEmailBackend":
     raise ImproperlyConfigured(
-        "Production requires Django's SMTP email backend."
+        "Production requires the Brevo HTTPS email backend."
     )
 
-if not EMAIL_HOST or not EMAIL_HOST_USER or not EMAIL_HOST_PASSWORD:
+if not BREVO_API_KEY:
     raise ImproperlyConfigured(
-        "Production requires EMAIL_HOST, EMAIL_HOST_USER, and EMAIL_HOST_PASSWORD."
+        "Production requires BREVO_API_KEY."
     )
 
 if not DEFAULT_FROM_EMAIL:
@@ -42,14 +41,9 @@ if not DEFAULT_FROM_EMAIL:
         "Production requires DEFAULT_FROM_EMAIL."
     )
 
-if not (EMAIL_USE_TLS or EMAIL_USE_SSL):
+if EMAIL_TIMEOUT <= 0:
     raise ImproperlyConfigured(
-        "Production SMTP must use TLS or SSL."
-    )
-
-if EMAIL_PORT <= 0 or EMAIL_TIMEOUT <= 0:
-    raise ImproperlyConfigured(
-        "EMAIL_PORT and EMAIL_TIMEOUT must be positive."
+        "EMAIL_TIMEOUT must be positive."
     )
 
 
