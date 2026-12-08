@@ -10,26 +10,35 @@ from apps.locations.pagination import StandardPagination
 from apps.users.permissions import IsAdminRole, IsProviderRole
 
 from . import selectors, services
-from .models import ProviderDocument, ProviderProfile
+from .models import (
+    ProviderDocument,
+    ProviderPayoutDestination,
+    ProviderProfile,
+)
 from .serializers import (
+    AdminPayoutDestinationDetailSerializer,
+    AdminPayoutDestinationListSerializer,
     AdminProviderDetailSerializer,
+    AdminProviderDocumentSerializer,
+    AdminProviderListSerializer,
     AvailabilityCreateSerializer,
     AvailabilityUpdateSerializer,
     AvailabilityWindowSerializer,
-    OnlineToggleSerializer,
-    PublicProviderSerializer,
-    AdminProviderDocumentSerializer,
-    AdminProviderListSerializer,
     DocumentReviewSerializer,
     NoteSerializer,
+    OnlineToggleSerializer,
+    PayoutDestinationReviewSerializer,
     ProviderAreasUpdateSerializer,
     ProviderAreaSerializer,
     ProviderDocumentSerializer,
     ProviderDocumentUploadSerializer,
+    ProviderPayoutDestinationCreateSerializer,
+    ProviderPayoutDestinationSerializer,
     ProviderProfileSerializer,
     ProviderServiceCreateSerializer,
     ProviderServiceSerializer,
     ProviderServiceUpdateSerializer,
+    PublicProviderSerializer,
     ReasonSerializer,
 )
 
@@ -100,6 +109,43 @@ class ProviderDocumentListCreateView(_ProviderView):
             ProviderDocumentSerializer(document, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class ProviderPayoutDestinationListCreateView(_ProviderView):
+    """GET and POST the authenticated provider's payout destinations."""
+
+    def get(self, request):
+        destinations = (
+            ProviderPayoutDestination.objects
+            .filter(provider=self.get_profile())
+            .order_by("-submitted_at", "-id")
+        )
+        response = Response(
+            ProviderPayoutDestinationSerializer(
+                destinations,
+                many=True,
+            ).data
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    def post(self, request):
+        serializer = ProviderPayoutDestinationCreateSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+
+        destination = services.submit_payout_destination(
+            profile=self.get_profile(),
+            data=serializer.validated_data,
+        )
+
+        response = Response(
+            ProviderPayoutDestinationSerializer(destination).data,
+            status=status.HTTP_201_CREATED,
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class _OwnDocumentMixin:
@@ -277,6 +323,97 @@ class AdminProviderListView(generics.ListAPIView):
         if wanted and wanted not in ProviderProfile.ApprovalStatus.values:
             raise ValidationError({"status": f"Must be one of {ProviderProfile.ApprovalStatus.values}."})
         return selectors.list_providers(status=wanted, search=self.request.query_params.get("search"))
+
+
+class AdminPayoutDestinationListView(generics.ListAPIView):
+    """Admin list of payout destination submissions. Sensitive values are masked."""
+
+    permission_classes = [IsAdminRole]
+    serializer_class = AdminPayoutDestinationListSerializer
+    pagination_class = StandardPagination
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        return response
+    def get_queryset(self):
+        queryset = ProviderPayoutDestination.objects.select_related(
+            "provider__user",
+            "reviewed_by",
+        )
+
+        wanted = self.request.query_params.get("status")
+        if wanted:
+            if wanted not in ProviderPayoutDestination.Status.values:
+                raise ValidationError({
+                    "status": (
+                        "Must be one of "
+                        f"{ProviderPayoutDestination.Status.values}."
+                    )
+                })
+            queryset = queryset.filter(status=wanted)
+
+        method = self.request.query_params.get("method")
+        if method:
+            if method not in ProviderPayoutDestination.Method.values:
+                raise ValidationError({
+                    "method": (
+                        "Must be one of "
+                        f"{ProviderPayoutDestination.Method.values}."
+                    )
+                })
+            queryset = queryset.filter(method=method)
+
+        return queryset.order_by("-submitted_at", "-id")
+
+
+class _AdminPayoutDestinationMixin:
+    permission_classes = [IsAdminRole]
+
+    def get_destination(self):
+        destination = (
+            ProviderPayoutDestination.objects
+            .select_related("provider__user", "reviewed_by")
+            .filter(pk=self.kwargs["pk"])
+            .first()
+        )
+        if destination is None:
+            raise NotFound("Payout destination not found.")
+        return destination
+
+    def respond(self, destination):
+        response = Response(
+            AdminPayoutDestinationDetailSerializer(destination).data
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class AdminPayoutDestinationDetailView(
+    _AdminPayoutDestinationMixin,
+    APIView,
+):
+    def get(self, request, pk):
+        return self.respond(self.get_destination())
+
+
+class AdminPayoutDestinationReviewView(
+    _AdminPayoutDestinationMixin,
+    APIView,
+):
+    def post(self, request, pk):
+        serializer = PayoutDestinationReviewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        destination = services.review_payout_destination(
+            destination_id=pk,
+            admin=request.user,
+            decision=serializer.validated_data["decision"],
+            reason=serializer.validated_data["reason"],
+        )
+
+        return self.respond(destination)
+
 
 
 class _AdminProviderMixin:

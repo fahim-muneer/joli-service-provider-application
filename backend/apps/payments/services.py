@@ -20,6 +20,7 @@ from .gateway import (
     create_order,
     create_refund,
     fetch_refund,
+    fetch_payment,
     verify_payment_signature,
     RazorpayGatewayError,
 )
@@ -553,68 +554,132 @@ def verify_razorpay_payment(
     razorpay_signature,
 ):
     """
-    Verify Checkout signature and mark the payment as authorized.
+    Verify Checkout and confirm capture against Razorpay's API.
 
-    This does NOT mark the payment as captured.
-    The capture webhook remains authoritative.
+    A valid Checkout signature alone does not prove that payment
+    was captured. Only Razorpay's fetched captured status does.
     """
 
+    # Validate the local payment before making gateway requests.
+    locked_payment = Payment.objects.get(pk=payment.pk)
+
+    if locked_payment.method != Payment.Method.RAZORPAY:
+        raise ValidationError({
+            "payment": "This is not a Razorpay payment."
+        })
+
+    if locked_payment.gateway_order_id != razorpay_order_id:
+        raise ValidationError({
+            "order_id": "The Razorpay order does not match."
+        })
+
+    if locked_payment.gateway_payment_id and (
+        locked_payment.gateway_payment_id != razorpay_payment_id
+    ):
+        raise ValidationError({
+            "payment_id": "A different gateway payment is already linked."
+        })
+
+    if locked_payment.status not in (
+        Payment.Status.PENDING,
+        Payment.Status.PROCESSING,
+        Payment.Status.AUTHORIZED,
+        Payment.Status.CAPTURED,
+        Payment.Status.PARTIALLY_REFUNDED,
+        Payment.Status.REFUNDED,
+    ):
+        raise ValidationError({
+            "payment": "This payment cannot be verified."
+        })
+
+    attempt_exists = PaymentAttempt.objects.filter(
+        gateway_order_id=locked_payment.gateway_order_id
+    ).exists()
+
+    if not attempt_exists:
+        raise ValidationError({
+            "payment": "Payment attempt could not be found."
+        })
+
+    # Verify Checkout signature.
+    try:
+        verify_payment_signature(
+            order_id=locked_payment.gateway_order_id,
+            payment_id=razorpay_payment_id,
+            signature=razorpay_signature,
+        )
+    except RazorpayGatewayError as exc:
+        raise ValidationError({
+            "signature": str(exc)
+        }) from exc
+
+    # Ask Razorpay for the actual payment status.
+    try:
+        gateway_payment = fetch_payment(razorpay_payment_id)
+    except RazorpayGatewayError as exc:
+        raise ValidationError({
+            "payment": str(exc)
+        }) from exc
+
+    expected_amount_paise = int(
+        (locked_payment.amount * Decimal("100")).quantize(
+            Decimal("1")
+        )
+    )
+
+    # Validate the gateway response before trusting its status.
+    if gateway_payment.get("id") != razorpay_payment_id:
+        raise ValidationError({
+            "payment_id": "Razorpay returned a different payment ID."
+        })
+
+    if gateway_payment.get("order_id") != locked_payment.gateway_order_id:
+        raise ValidationError({
+            "order_id": "Razorpay payment belongs to a different order."
+        })
+
+    if gateway_payment.get("amount") != expected_amount_paise:
+        raise ValidationError({
+            "amount": "Razorpay payment amount does not match."
+        })
+
+    if gateway_payment.get("currency") != locked_payment.currency:
+        raise ValidationError({
+            "currency": "Razorpay payment currency does not match."
+        })
+
+    gateway_status = gateway_payment.get("status")
+
+    if gateway_status not in ("authorized", "captured"):
+        raise ValidationError({
+            "payment": (
+                "Razorpay has not confirmed a successful payment. "
+                f"Current gateway status: {gateway_status or 'unknown'}."
+            )
+        })
+
+    # Persist the verified result. A concurrent webhook may already
+    # have captured or refunded this payment, so never downgrade it.
     with transaction.atomic():
-        locked_payment = (
+        current_payment = (
             Payment.objects
             .select_for_update()
             .get(pk=payment.pk)
         )
 
-        if locked_payment.method != Payment.Method.RAZORPAY:
-            raise ValidationError({
-                "payment": "This is not a Razorpay payment."
-            })
-
-        if locked_payment.gateway_order_id != razorpay_order_id:
-            raise ValidationError({
-                "order_id": "The Razorpay order does not match."
-            })
-
-        if locked_payment.gateway_payment_id:
-            if (
-                locked_payment.gateway_payment_id
-                == razorpay_payment_id
-            ):
-                return locked_payment
-
-            raise ValidationError({
-                "payment_id": (
-                    "A different gateway payment is already linked."
-                )
-            })
-
-        if locked_payment.status not in (
-            Payment.Status.PENDING,
-            Payment.Status.PROCESSING,
-            Payment.Status.AUTHORIZED,
+        if (
+            current_payment.gateway_payment_id
+            and current_payment.gateway_payment_id != razorpay_payment_id
         ):
             raise ValidationError({
-                "payment": "This payment cannot be verified."
+                "payment_id": "A different gateway payment is already linked."
             })
-
-        try:
-            verify_payment_signature(
-                order_id=locked_payment.gateway_order_id,
-                payment_id=razorpay_payment_id,
-                signature=razorpay_signature,
-            )
-
-        except RazorpayGatewayError as exc:
-            raise ValidationError({
-                "signature": str(exc)
-            }) from exc
 
         attempt = (
             PaymentAttempt.objects
             .select_for_update()
             .filter(
-                gateway_order_id=locked_payment.gateway_order_id
+                gateway_order_id=current_payment.gateway_order_id
             )
             .first()
         )
@@ -624,9 +689,31 @@ def verify_razorpay_payment(
                 "payment": "Payment attempt could not be found."
             })
 
+        current_payment.gateway_payment_id = razorpay_payment_id
         attempt.gateway_payment_id = razorpay_payment_id
-        attempt.status = PaymentAttempt.Status.AUTHORIZED
 
+        if gateway_status == "captured":
+            if current_payment.status not in (
+                Payment.Status.PARTIALLY_REFUNDED,
+                Payment.Status.REFUNDED,
+            ):
+                current_payment.status = Payment.Status.CAPTURED
+                current_payment.captured_at = (
+                    current_payment.captured_at or timezone.now()
+                )
+                current_payment.failure_reason = ""
+
+            attempt.status = PaymentAttempt.Status.CAPTURED
+
+        elif current_payment.status not in (
+            Payment.Status.CAPTURED,
+            Payment.Status.PARTIALLY_REFUNDED,
+            Payment.Status.REFUNDED,
+        ):
+            current_payment.status = Payment.Status.AUTHORIZED
+            attempt.status = PaymentAttempt.Status.AUTHORIZED
+
+        current_payment.save()
         attempt.save(
             update_fields=[
                 "gateway_payment_id",
@@ -635,18 +722,32 @@ def verify_razorpay_payment(
             ]
         )
 
-        locked_payment.gateway_payment_id = razorpay_payment_id
-        locked_payment.status = Payment.Status.AUTHORIZED
+    current_payment.refresh_from_db()
 
-        locked_payment.save(
-            update_fields=[
-                "gateway_payment_id",
-                "status",
-                "updated_at",
-            ]
+    # Reuse the existing accounting and booking reconciliation.
+    if gateway_status == "captured":
+        reconcile_payment_refund_status(
+            payment_id=current_payment.pk
         )
 
-        return locked_payment
+        invoice_id = (
+            Invoice.objects
+            .filter(booking_id=current_payment.booking_id)
+            .values_list("pk", flat=True)
+            .first()
+        )
+
+        if invoice_id:
+            reconcile_invoice_payment(invoice_id=invoice_id)
+
+        if current_payment.status == Payment.Status.CAPTURED:
+            _dispatch_booking_after_payment(current_payment)
+
+        current_payment.refresh_from_db()
+
+    return current_payment
+
+
 def _dispatch_booking_after_payment(payment):
     """
     Offer the booking to providers once its advance/full payment is captured.

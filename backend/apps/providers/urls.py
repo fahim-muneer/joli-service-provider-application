@@ -12,6 +12,11 @@ urlpatterns = [
     path("me/services/", views.ProviderServiceListCreateView.as_view(), name="provider-service-list"),
     path("me/services/<int:pk>/", views.ProviderServiceDetailView.as_view(), name="provider-service-detail"),
     path("me/areas/", views.ProviderAreasView.as_view(), name="provider-areas"),
+    path(
+    "me/payout-destinations/",
+    views.ProviderPayoutDestinationListCreateView.as_view(),
+    name="provider-payout-destination-list",
+),
     
     # ---- public provider details ----
     path(
@@ -47,4 +52,20 @@ urlpatterns = [
     path("admin/providers/<int:pk>/reinstate/", views.AdminProviderReinstateView.as_view(), name="admin-provider-reinstate"),
     path("admin/documents/<int:pk>/review/", views.AdminDocumentReviewView.as_view(), name="admin-document-review"),
     path("admin/documents/<int:pk>/file/", views.AdminDocumentFileView.as_view(), name="admin-provider-document-file"),
+    path(
+    "admin/payout-destinations/",
+    views.AdminPayoutDestinationListView.as_view(),
+    name="admin-payout-destination-list",
+),
+path(
+    "admin/payout-destinations/<int:pk>/",
+    views.AdminPayoutDestinationDetailView.as_view(),
+    name="admin-payout-destination-detail",
+),
+path(
+    "admin/payout-destinations/<int:pk>/review/",
+    views.AdminPayoutDestinationReviewView.as_view(),
+    name="admin-payout-destination-review",
+),
+
 ]

@@ -86,7 +86,6 @@ export default function Overview() {
             ) : (
               <p className="notice">Everything is ready. Submit your application.</p>
             )}
-            {!p.is_phone_verified && <p><Link to="/provider/verify-phone">Verify your phone now</Link></p>}
             <div><Button disabled={!p.can_submit || busy} onClick={submit}>{busy ? "Submitting…" : "Submit for review"}</Button></div>
           </>
         )}

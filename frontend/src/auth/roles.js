@@ -8,14 +8,12 @@ export const ROLES = {
     label: "Customer",
     loginPath: "/login",
     registerPath: "/register",
-    verifyPath: "/verify-phone",
     home: "/", // the public site
   },
   provider: {
     label: "Service provider",
     loginPath: "/provider/login",
     registerPath: "/provider/register",
-    verifyPath: "/provider/verify-phone",
     home: "/provider", // provider dashboard
   },
   admin: {

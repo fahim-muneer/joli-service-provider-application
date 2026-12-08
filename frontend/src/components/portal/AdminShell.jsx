@@ -18,6 +18,7 @@ const NAV = [
   ["/admin/reviews", "Reviews & Ratings", "star"],
   ["/admin/customer-payments", "Customer Payments", "wallet"],
   ["/admin/payments", "Provider Payouts", "wallet"],
+  ["/admin/payout-destinations", "Payout Accounts", "wallet"],
   ["/admin/notifications", "Notifications", "bell"],
   ["/admin/settings", "Settings", "settings"],
   ["/admin/completion-reports", "Completion Reports", "clipboard"],

@@ -19,3 +19,5 @@ sqlparse==0.6.1
 tomlkit==0.15.2
 
 razorpay==2.0.1
+requests==2.34.2
+cryptography==51.0.1

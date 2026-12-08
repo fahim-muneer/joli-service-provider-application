@@ -433,3 +433,38 @@ export const cancelAdminRefund = (refundId) =>
   data(
     api.post(`/payments/admin/refunds/${refundId}/cancel/`),
   );
+// ------------------------- Provider payout destinations -------------------------
+
+/** Paginated provider bank and UPI destinations. List values are always masked. */
+export const listAdminPayoutDestinations = ({
+  status,
+  method,
+  page,
+  pageSize,
+} = {}) =>
+  data(
+    api.get("/providers/admin/payout-destinations/", {
+      params: clean({
+        status,
+        method,
+        page,
+        page_size: pageSize,
+      }),
+    }),
+  );
+
+/** Retrieve full payout destination details. Admin-only endpoint. */
+export const getAdminPayoutDestination = (id) =>
+  data(api.get(`/providers/admin/payout-destinations/${id}/`));
+
+/** Approve or reject a pending payout destination. */
+export const reviewAdminPayoutDestination = (
+  id,
+  { decision, reason = "" },
+) =>
+  data(
+    api.post(`/providers/admin/payout-destinations/${id}/review/`, {
+      decision,
+      reason,
+    }),
+  );

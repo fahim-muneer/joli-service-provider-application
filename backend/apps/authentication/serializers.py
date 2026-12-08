@@ -38,10 +38,17 @@ def unique_email_validator():
         message="A user with this email already exists.",
     )
 
+class RegistrationEmailOTPRequestSerializer(serializers.Serializer):
+    email = EmailAddressField(
+        required=True,
+        allow_null=False,
+        allow_blank=False,
+        max_length=254,
+    )
+
 
 class RegistrationSerializer(serializers.ModelSerializer):
-    """Shared by customer and provider sign-up. The role is NOT a request field:
-    the view passes it in through serializer.save(role=...)."""
+    """Customer/provider registration after email OTP verification."""
 
     phone = PhoneField(
         validators=[
@@ -52,13 +59,22 @@ class RegistrationSerializer(serializers.ModelSerializer):
         ]
     )
     email = EmailAddressField(
-        required=False,
-        allow_null=True,
-        allow_blank=True,
+        required=True,
+        allow_null=False,
+        allow_blank=False,
         max_length=254,
         validators=[unique_email_validator()],
     )
-    password = serializers.CharField(write_only=True, validators=[validate_password])
+    otp = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False,
+        min_length=6,
+        max_length=6,
+    )
+    password = serializers.CharField(
+        write_only=True,
+        validators=[validate_password],
+    )
     password_confirm = serializers.CharField(write_only=True)
 
     class Meta:
@@ -69,45 +85,51 @@ class RegistrationSerializer(serializers.ModelSerializer):
             "full_name",
             "email",
             "role",
+            "is_phone_verified",
+            "is_email_verified",
+            "otp",
             "password",
             "password_confirm",
         ]
-        read_only_fields = ["id", "role"]
-
-    def validate_email(self, value):
-        # Store NULL instead of "" so the unique constraint allows many users
-        # without an email. (Needs email = EmailField(null=True, blank=True).)
-        return value or None
+        read_only_fields = [
+            "id",
+            "role",
+            "is_phone_verified",
+            "is_email_verified",
+        ]
 
     def validate(self, attrs):
         if attrs["password"] != attrs["password_confirm"]:
             raise serializers.ValidationError(
                 {"password_confirm": "Passwords do not match."}
             )
+
         return attrs
 
     def create(self, validated_data):
         validated_data.pop("password_confirm")
-        return services.register_user(**validated_data)
+        otp = validated_data.pop("otp")
+        email = validated_data.pop("email")
+        role = validated_data.pop("role")
+
+        return services.complete_email_registration(
+            email=email,
+            otp=otp,
+            role=role,
+            **validated_data,
+        )
 
 
 class ProviderRegistrationSerializer(RegistrationSerializer):
-    # Providers must give an email: admins use it for approval/onboarding contact.
-    email = EmailAddressField(
-        required=True,
-        allow_null=False,
-        allow_blank=False,
-        max_length=254,
-        validators=[unique_email_validator()],
-    )
     business_name = serializers.CharField(
-        write_only=True, required=False, allow_blank=True, max_length=150
+        write_only=True,
+        required=False,
+        allow_blank=True,
+        max_length=150,
     )
 
     class Meta(RegistrationSerializer.Meta):
         fields = RegistrationSerializer.Meta.fields + ["business_name"]
-
-
 class ProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
@@ -118,6 +140,7 @@ class ProfileSerializer(serializers.ModelSerializer):
             "email",
             "role",
             "is_phone_verified",
+            "is_email_verified",
             "date_joined",
         ]
         read_only_fields = fields
@@ -160,12 +183,28 @@ class LogoutSerializer(serializers.Serializer):
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):
-    phone = PhoneField()
+    email = EmailAddressField(
+        required=True,
+        allow_blank=False,
+        allow_null=False,
+        max_length=254,
+    )
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
-    phone = PhoneField()
-    otp = serializers.RegexField(r"^\d{6}$", error_messages={"invalid": "Enter the 6-digit code."})
+    email = EmailAddressField(
+        required=True,
+        allow_blank=False,
+        allow_null=False,
+        max_length=254,
+    )
+    otp = serializers.RegexField(
+        regex=r"^\d{6}$",
+        write_only=True,
+        error_messages={
+            "invalid": "Enter a valid six-digit verification code."
+        },
+    )
     new_password = serializers.CharField(write_only=True)
     new_password_confirm = serializers.CharField(write_only=True)
 
@@ -177,14 +216,62 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
         return attrs
 
 
-class PhoneVerificationConfirmSerializer(serializers.Serializer):
+class EmailVerificationConfirmSerializer(serializers.Serializer):
     otp = serializers.RegexField(
-        r"^\d{6}$", error_messages={"invalid": "Enter the 6-digit code."}
+        regex=r"^\d{6}$",
+        write_only=True,
+        error_messages={
+            "invalid": "Enter a valid six-digit verification code."
+        },
     )
 
 
+class _StrictRequestSerializer(serializers.Serializer):
+    """Reject unexpected fields instead of silently ignoring them."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            unknown_fields = set(data) - set(self.fields)
+            if unknown_fields:
+                raise serializers.ValidationError({
+                    field: "This field is not allowed."
+                    for field in sorted(unknown_fields)
+                })
+        return super().to_internal_value(data)
+
+
+class ChangePhoneRequestSerializer(_StrictRequestSerializer):
+    new_phone = PhoneField(required=True)
+
+
+class ChangeEmailRequestSerializer(_StrictRequestSerializer):
+    new_email = EmailAddressField(
+        required=True,
+        allow_blank=False,
+        allow_null=False,
+        max_length=254,
+    )
+
+
+class AccountChangeOTPConfirmSerializer(_StrictRequestSerializer):
+    otp = serializers.RegexField(
+        regex=r"^\d{6}$",
+        write_only=True,
+        error_messages={
+            "invalid": "Enter a valid six-digit verification code."
+        },
+    )
+
+
+
 class ChangePasswordSerializer(serializers.Serializer):
-    old_password = serializers.CharField(write_only=True)
+    otp = serializers.RegexField(
+        regex=r"^\d{6}$",
+        write_only=True,
+        error_messages={
+            "invalid": "Enter a valid six-digit verification code."
+        },
+    )
     new_password = serializers.CharField(write_only=True)
     new_password_confirm = serializers.CharField(write_only=True)
 
@@ -197,21 +284,19 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 
 class ProfileUpdateSerializer(serializers.Serializer):
-    """PATCH /auth/profile/. Anything else in the body (role, phone, ...) is ignored."""
+    """PATCH /auth/profile/: only non-sensitive profile fields are editable."""
 
     full_name = serializers.CharField(max_length=150, required=False)
-    email = EmailAddressField(required=False, allow_null=True, allow_blank=True, max_length=254)
-
-    def validate_email(self, value):
-        user = self.context["request"].user
-        value = value or None
-        if value is None and user.role == User.Role.PROVIDER:
-            raise serializers.ValidationError("A provider must keep an email address.")
-        if value and User.objects.filter(email__iexact=value).exclude(pk=user.pk).exists():
-            raise serializers.ValidationError("A user with this email already exists.")
-        return value
 
     def validate(self, attrs):
+        unknown_fields = set(self.initial_data) - set(self.fields)
+        if unknown_fields:
+            raise serializers.ValidationError({
+                field: "This field cannot be changed through the profile endpoint."
+                for field in sorted(unknown_fields)
+            })
+
         if not attrs:
-            raise serializers.ValidationError("Send at least one of: full_name, email.")
+            raise serializers.ValidationError("Send full_name to update your profile.")
+
         return attrs

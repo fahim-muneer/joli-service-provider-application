@@ -15,6 +15,7 @@ from .models import (
     ProviderArea,
     ProviderAvailability,
     ProviderDocument,
+    ProviderPayoutDestination,
     ProviderProfile,
     ProviderService,
     ProviderStatusHistory,
@@ -361,3 +362,114 @@ def update_window(*, window, start_time=None, end_time=None, is_available=None):
 
 def delete_window(*, window) -> None:
     window.delete()
+
+
+
+@transaction.atomic
+def submit_payout_destination(*, profile, data):
+    """Create a pending destination without changing the active destination."""
+    locked_profile = ProviderProfile.objects.select_for_update().get(
+        pk=profile.pk
+    )
+
+    method = data["method"]
+
+    if ProviderPayoutDestination.objects.filter(
+        provider=locked_profile,
+        method=method,
+        status=ProviderPayoutDestination.Status.PENDING,
+    ).exists():
+        raise ValidationError({
+            "method": "You already have a submission awaiting review for this method."
+        })
+
+    destination = ProviderPayoutDestination(
+        provider=locked_profile,
+        method=method,
+        account_holder_name=data.get("account_holder_name", ""),
+        bank_name=data.get("bank_name", ""),
+        ifsc_code=data.get("ifsc_code", ""),
+    )
+
+    if method == ProviderPayoutDestination.Method.BANK_TRANSFER:
+        destination.set_account_number(data["account_number"])
+    elif method == ProviderPayoutDestination.Method.UPI:
+        destination.set_upi_id(data["upi_id"])
+
+    destination.save()
+    return destination
+
+
+@transaction.atomic
+def review_payout_destination(
+    *,
+    destination_id,
+    admin,
+    decision,
+    reason="",
+):
+    """Review a pending destination while preserving payout history."""
+    initial = ProviderPayoutDestination.objects.filter(
+        pk=destination_id
+    ).values("provider_id").first()
+
+    if initial is None:
+        raise ValidationError({
+            "detail": "Payout destination not found."
+        })
+
+    # Always acquire locks in provider -> destination order.
+    ProviderProfile.objects.select_for_update().get(
+        pk=initial["provider_id"]
+    )
+
+    destination = (
+        ProviderPayoutDestination.objects
+        .select_for_update()
+        .get(pk=destination_id, provider_id=initial["provider_id"])
+    )
+
+    if destination.status != ProviderPayoutDestination.Status.PENDING:
+        raise ValidationError({
+            "detail": "Only pending payout destinations can be reviewed."
+        })
+
+    if decision not in (
+        ProviderPayoutDestination.Status.APPROVED,
+        ProviderPayoutDestination.Status.REJECTED,
+    ):
+        raise ValidationError({
+            "decision": "Must be approved or rejected."
+        })
+
+    reason = (reason or "").strip()
+
+    if decision == ProviderPayoutDestination.Status.REJECTED and not reason:
+        raise ValidationError({
+            "reason": "A reason is required when rejecting a destination."
+        })
+
+    if decision == ProviderPayoutDestination.Status.APPROVED:
+        ProviderPayoutDestination.objects.filter(
+            provider_id=destination.provider_id,
+            method=destination.method,
+            status=ProviderPayoutDestination.Status.APPROVED,
+        ).exclude(pk=destination.pk).update(
+            status=ProviderPayoutDestination.Status.SUPERSEDED
+        )
+
+    destination.status = decision
+    destination.rejection_reason = (
+        reason if decision == ProviderPayoutDestination.Status.REJECTED else ""
+    )
+    destination.reviewed_by = admin
+    destination.reviewed_at = timezone.now()
+    destination.save(update_fields=[
+        "status",
+        "rejection_reason",
+        "reviewed_by",
+        "reviewed_at",
+        "updated_at",
+    ])
+
+    return destination

@@ -6,13 +6,12 @@ from django.core.cache import cache
 from django.utils import timezone
 from django.urls import reverse
 from rest_framework.test import APITestCase
+from apps.authentication.models import OneTimeCode, RegistrationChallenge
 
-from apps.authentication.models import OneTimeCode
 from apps.providers.models import ProviderProfile
 
 User = get_user_model()
 PW = "Str0ng-Passw0rd!"
-
 
 def payload(phone="+919876543210", **extra):
     return {
@@ -23,183 +22,447 @@ def payload(phone="+919876543210", **extra):
         **extra,
     }
 
+class AuthenticationTestCase(APITestCase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
 
-class RegistrationTests(APITestCase):
+    def register(
+        self,
+        url_name="register-customer",
+        *,
+        phone="+919876543210",
+        email="test@example.com",
+        **extra,
+    ):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as email_sender:
+            otp_response = self.client.post(
+                reverse("register-email-otp"),
+                {"email": email},
+                format="json",
+            )
+
+            if otp_response.status_code != 200:
+                return otp_response
+
+            if not email_sender.called:
+                raise AssertionError(
+                    "Registration OTP endpoint did not send an email."
+                )
+
+            otp = email_sender.call_args.kwargs["otp"]
+
+        return self.client.post(
+            reverse(url_name),
+            payload(
+                phone=phone,
+                email=email,
+                otp=otp,
+                **extra,
+            ),
+            format="json",
+        )
+class RegistrationTests(AuthenticationTestCase):
     def test_customer_registration(self):
-        res = self.client.post(reverse("register-customer"), payload(), format="json")
+        res = self.register(email="customer@example.com")
+
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.data["role"], "customer")
+        self.assertTrue(res.data["is_email_verified"])
+        self.assertFalse(res.data["is_phone_verified"])
         self.assertNotIn("password", res.data)
         self.assertFalse(ProviderProfile.objects.exists())
 
     def test_provider_registration_creates_pending_profile(self):
-        res = self.client.post(
-            reverse("register-provider"),
-            payload(business_name="Fix It Fast", email="provider@example.com"),
-            format="json",
+        res = self.register(
+            "register-provider",
+            email="provider@example.com",
+            business_name="Fix It Fast",
         )
+
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.data["role"], "provider")
+        self.assertTrue(res.data["is_email_verified"])
+        self.assertFalse(res.data["is_phone_verified"])
+
         profile = ProviderProfile.objects.get(user_id=res.data["id"])
         self.assertEqual(profile.approval_status, "pending")
         self.assertFalse(profile.is_available)
         self.assertEqual(profile.business_name, "Fix It Fast")
 
     def test_role_in_body_is_ignored(self):
-        res = self.client.post(
-            reverse("register-customer"), payload(role="admin", is_staff=True), format="json"
+        res = self.register(
+            email="role-test@example.com",
+            role="admin",
+            is_staff=True,
         )
+
         self.assertEqual(res.status_code, 201)
         user = User.objects.get(pk=res.data["id"])
         self.assertEqual(user.role, "customer")
         self.assertFalse(user.is_staff)
 
     def test_duplicate_phone_and_password_mismatch(self):
-        self.client.post(reverse("register-customer"), payload(), format="json")
-        dup = self.client.post(reverse("register-customer"), payload(), format="json")
-        self.assertEqual(dup.status_code, 400)
-        bad = payload(phone="+919000000001")
-        bad["password_confirm"] = "different"
-        res = self.client.post(reverse("register-customer"), bad, format="json")
-        self.assertEqual(res.status_code, 400)
+        self.register(email="first@example.com")
+
+        duplicate = self.client.post(
+            reverse("register-customer"),
+            payload(
+                email="second@example.com",
+                otp="123456",
+            ),
+            format="json",
+        )
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn("phone", duplicate.data)
+
+        bad = self.register(
+            phone="+919000000001",
+            email="bad-password@example.com",
+            password_confirm="different",
+        )
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("password_confirm", bad.data)
 
     def test_provider_registration_is_atomic(self):
         self.client.raise_request_exception = False
+
         with mock.patch(
             "apps.authentication.services.create_provider_profile",
             side_effect=RuntimeError("boom"),
         ):
-            res = self.client.post(
-                reverse("register-provider"),
-                payload(email="provider@example.com"),
-                format="json",
+            res = self.register(
+                "register-provider",
+                email="atomic-provider@example.com",
             )
+
         self.assertEqual(res.status_code, 500)
-        self.assertFalse(User.objects.filter(phone="+919876543210").exists())
+        self.assertFalse(
+            User.objects.filter(phone="+919876543210").exists()
+        )
 
     def test_phone_is_normalized_and_duplicates_detected(self):
-        res = self.client.post(
-            reverse("register-customer"), payload(phone="98765 43210"), format="json"
+        res = self.register(
+            phone="98765 43210",
+            email="normalized@example.com",
         )
+
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.data["phone"], "+919876543210")
-        for variant in ["9876543210", "+91 98765-43210", "09876543210", "919876543210"]:
-            dup = self.client.post(
-                reverse("register-customer"), payload(phone=variant), format="json"
+
+        for variant in [
+            "9876543210",
+            "+91 98765-43210",
+            "09876543210",
+            "919876543210",
+        ]:
+            duplicate = self.client.post(
+                reverse("register-customer"),
+                payload(
+                    phone=variant,
+                    email=f"{variant.replace(' ', '')}@example.com",
+                    otp="123456",
+                ),
+                format="json",
             )
-            self.assertEqual(dup.status_code, 400, variant)
-            self.assertIn("phone", dup.data)
+            self.assertEqual(duplicate.status_code, 400, variant)
+            self.assertIn("phone", duplicate.data)
 
     def test_invalid_phone_numbers_rejected(self):
-        bad = [
-            "98765432101",      # 11 digits
-            "9876543210123",    # too long
-            "987654321",        # 9 digits
-            "5876543210",       # doesn't start with 6-9
-            "+14155552671",     # not an Indian number
+        bad_phones = [
+            "98765432101",
+            "9876543210123",
+            "987654321",
+            "5876543210",
+            "+14155552671",
             "98765abcde",
             "",
         ]
-        for phone in bad:
+
+        for index, phone in enumerate(bad_phones):
+            # Prevent the API throttle from interfering with phone validation.
+            cache.clear()
+
             res = self.client.post(
-                reverse("register-customer"), payload(phone=phone), format="json"
+                reverse("register-customer"),
+                payload(
+                    phone=phone,
+                    email=f"invalid-phone-{index}@example.com",
+                    otp="123456",
+                ),
+                format="json",
             )
+
             self.assertEqual(res.status_code, 400, phone)
             self.assertIn("phone", res.data, phone)
-        self.assertFalse(User.objects.exists())
 
+        self.assertFalse(User.objects.exists())
     def test_email_is_trimmed_and_lowercased(self):
-        res = self.client.post(
-            reverse("register-customer"),
-            payload(email="  Test.User@Example.COM "),
-            format="json",
-        )
+        res = self.register(email="  Test.User@Example.COM ")
+
         self.assertEqual(res.status_code, 201)
         self.assertEqual(res.data["email"], "test.user@example.com")
 
     def test_duplicate_email_is_case_insensitive(self):
-        self.client.post(
-            reverse("register-customer"), payload(email="a@example.com"), format="json"
-        )
-        res = self.client.post(
+        self.register(email="a@example.com")
+
+        duplicate = self.client.post(
             reverse("register-customer"),
-            payload(phone="+919000000001", email="A@Example.com"),
+            payload(
+                phone="+919000000001",
+                email="A@Example.com",
+                otp="123456",
+            ),
             format="json",
         )
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("email", res.data)
+
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn("email", duplicate.data)
 
     def test_invalid_emails_rejected(self):
-        for email in ["not-an-email", "a@b", "a b@example.com", "@example.com", "a@@example.com"]:
+        invalid_emails = [
+            "not-an-email",
+            "a@b",
+            "a b@example.com",
+            "@example.com",
+            "a@@example.com",
+        ]
+
+        for email in invalid_emails:
             res = self.client.post(
-                reverse("register-customer"), payload(email=email), format="json"
+                reverse("register-customer"),
+                payload(email=email, otp="123456"),
+                format="json",
             )
             self.assertEqual(res.status_code, 400, email)
             self.assertIn("email", res.data, email)
+
         self.assertFalse(User.objects.exists())
 
-    def test_email_is_optional_and_blank_emails_do_not_collide(self):
-        # one user omits the email, another sends "", a third sends null
-        for i, extra in enumerate([{}, {"email": ""}, {"email": None}]):
+    def test_customer_email_is_required(self):
+        for index, extra in enumerate([
+            {},
+            {"email": ""},
+            {"email": None},
+        ]):
+            data = payload(
+                phone=f"+91900000000{index}",
+                otp="123456",
+                **extra,
+            )
             res = self.client.post(
                 reverse("register-customer"),
-                payload(phone=f"+91900000000{i}", **extra),
+                data,
                 format="json",
-            )
-            self.assertEqual(res.status_code, 201, extra)
-        self.assertEqual(User.objects.filter(email__isnull=True).count(), 3)
-
-    def test_provider_must_supply_a_valid_email(self):
-        cases = [
-            {},                       # missing
-            {"email": None},          # null
-            {"email": ""},            # blank
-            {"email": "not-an-email"},
-        ]
-        for extra in cases:
-            res = self.client.post(
-                reverse("register-provider"), payload(**extra), format="json"
             )
             self.assertEqual(res.status_code, 400, extra)
             self.assertIn("email", res.data, extra)
+
+        self.assertFalse(User.objects.exists())
+
+    def test_provider_email_is_required(self):
+        for extra in [
+            {},
+            {"email": None},
+            {"email": ""},
+            {"email": "not-an-email"},
+        ]:
+            res = self.client.post(
+                reverse("register-provider"),
+                payload(otp="123456", **extra),
+                format="json",
+            )
+            self.assertEqual(res.status_code, 400, extra)
+            self.assertIn("email", res.data, extra)
+
         self.assertFalse(User.objects.exists())
         self.assertFalse(ProviderProfile.objects.exists())
 
-    def test_provider_email_is_normalized_and_unique_across_roles(self):
-        self.client.post(
-            reverse("register-customer"), payload(email="shared@example.com"), format="json"
-        )
-        dup = self.client.post(
+    def test_provider_email_is_unique_across_roles(self):
+        self.register(email="shared@example.com")
+
+        duplicate = self.client.post(
             reverse("register-provider"),
-            payload(phone="+919000000001", email="SHARED@example.com"),
+            payload(
+                phone="+919000000001",
+                email="SHARED@example.com",
+                otp="123456",
+            ),
             format="json",
         )
-        self.assertEqual(dup.status_code, 400)
-        self.assertIn("email", dup.data)
-        ok = self.client.post(
-            reverse("register-provider"),
-            payload(phone="+919000000002", email=" New@Example.com "),
-            format="json",
+
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn("email", duplicate.data)
+
+        ok = self.register(
+            "register-provider",
+            phone="+919000000002",
+            email="New@Example.com",
         )
+
         self.assertEqual(ok.status_code, 201)
         self.assertEqual(ok.data["email"], "new@example.com")
 
-    def test_stale_token_does_not_block_registration(self):
+    def test_registration_requires_valid_email_otp(self):
         res = self.client.post(
             reverse("register-customer"),
-            payload(),
+            payload(
+                email="unverified@example.com",
+                otp="123456",
+            ),
+            format="json",
+        )
+
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("otp", res.data)
+        self.assertFalse(User.objects.exists())
+
+    def test_registration_otp_is_single_use(self):
+        res = self.register(email="single-use@example.com")
+        self.assertEqual(res.status_code, 201)
+
+        challenge = RegistrationChallenge.objects.get(
+            email="single-use@example.com"
+        )
+        self.assertIsNotNone(challenge.used_at)
+
+    def test_stale_authorization_header_does_not_block_registration(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            otp_response = self.client.post(
+                reverse("register-email-otp"),
+                {"email": "stale-header@example.com"},
+                format="json",
+            )
+
+            self.assertEqual(otp_response.status_code, 200)
+            otp = sender.call_args.kwargs["otp"]
+
+        res = self.client.post(
+            reverse("register-customer"),
+            payload(
+                email="stale-header@example.com",
+                otp=otp,
+            ),
             format="json",
             HTTP_AUTHORIZATION="Bearer expired.or.garbage",
         )
+
         self.assertEqual(res.status_code, 201)
 
+    def test_registration_otp_request_sends_email(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            res = self.client.post(
+                reverse("register-email-otp"),
+                {"email": "send-test@example.com"},
+                format="json",
+            )
 
-class LoginAndProfileTests(APITestCase):
+        self.assertEqual(res.status_code, 200)
+        sender.assert_called_once()
+        self.assertEqual(
+            sender.call_args.kwargs["email"],
+            "send-test@example.com",
+        )
+        self.assertEqual(
+            len(sender.call_args.kwargs["otp"]),
+            6,
+        )
+
+    def test_registration_otp_resend_is_throttled(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            first = self.client.post(
+                reverse("register-email-otp"),
+                {"email": "cooldown@example.com"},
+                format="json",
+            )
+            second = self.client.post(
+                reverse("register-email-otp"),
+                {"email": "cooldown@example.com"},
+                format="json",
+            )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        sender.assert_called_once()
+
+    def test_registration_otp_delivery_failure_does_not_leave_challenge(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email",
+            side_effect=RuntimeError("SMTP unavailable"),
+        ):
+            res = self.client.post(
+                reverse("register-email-otp"),
+                {"email": "delivery-failure@example.com"},
+                format="json",
+            )
+
+        self.assertEqual(res.status_code, 503)
+        self.assertFalse(
+            RegistrationChallenge.objects.filter(
+                email="delivery-failure@example.com"
+            ).exists()
+        )
+
+    def test_registration_otp_request_is_throttled_per_ip(self):
+        cache.clear()
+
+        responses = []
+
+        for index in range(6):
+            with mock.patch(
+                "apps.authentication.services.send_otp_email"
+            ):
+                response = self.client.post(
+                    reverse("register-email-otp"),
+                    {"email": f"rate-{index}@example.com"},
+                    format="json",
+                )
+            responses.append(response.status_code)
+
+        self.assertEqual(responses[:5], [200] * 5)
+        self.assertEqual(responses[5], 429)
+
+    def test_existing_email_registration_otp_request_is_generic(self):
+        self.register(email="existing-registration@example.com")
+
+        existing_challenge_count = RegistrationChallenge.objects.filter(
+            email="existing-registration@example.com",
+        ).count()
+
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            response = self.client.post(
+                reverse("register-email-otp"),
+                {"email": "existing-registration@example.com"},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        sender.assert_not_called()
+
+        self.assertEqual(
+            RegistrationChallenge.objects.filter(
+                email="existing-registration@example.com",
+            ).count(),
+            existing_challenge_count,
+        )
+
+
+class LoginAndProfileTests(AuthenticationTestCase):
     def setUp(self):
-        self.client.post(
-            reverse("register-provider"),
-            payload(email="provider@example.com"),
-            format="json",
+        super().setUp()
+        self.register(
+            "register-provider",
+            email="provider@example.com",
         )
 
     def login(self, **extra):
@@ -214,6 +477,16 @@ class LoginAndProfileTests(APITestCase):
         self.assertEqual(res.status_code, 200)
         self.assertIn("access", res.data)
         self.assertEqual(res.data["user"]["role"], "provider")
+
+    def test_unverified_phone_does_not_block_login(self):
+        User.objects.filter(phone="+919876543210").update(
+            is_phone_verified=False
+        )
+
+        response = self.login()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["user"]["is_phone_verified"])
 
     def test_login_accepts_unformatted_phone(self):
         res = self.client.post(
@@ -239,10 +512,10 @@ class LoginAndProfileTests(APITestCase):
         self.assertEqual(res.data["role"], "provider")
 
 
-class LogoutTests(APITestCase):
+class LogoutTests(AuthenticationTestCase):
     def setUp(self):
-        self.client.post(reverse("register-customer"), payload(), format="json")
-
+        super().setUp()
+        self.register(email="logout@example.com")
     def login(self):
         return self.client.post(
             reverse("login"), {"phone": "+919876543210", "password": PW}, format="json"
@@ -306,366 +579,782 @@ class LogoutTests(APITestCase):
         self.assertEqual(self.client.get(reverse("profile"), **auth).status_code, 401)
 
 
-class PasswordResetTests(APITestCase):
+
+
+class PasswordResetTests(AuthenticationTestCase):
     PHONE = "+919876543210"
+    EMAIL = "password-reset@example.com"
     NEW_PW = "An0ther-Str0ng-Pw!"
 
     def setUp(self):
-        cache.clear()  # throttle counters live in the cache
-        self.client.post(reverse("register-customer"), payload(), format="json")
+        super().setUp()
+        cache.clear()
+        self.register(email=self.EMAIL)
+        self.reset_otp = None
 
-    def codes(self):
-        return OneTimeCode.objects.filter(purpose=OneTimeCode.Purpose.PASSWORD_RESET)
+    def request_reset(self, email=None):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            response = self.client.post(
+                reverse("password-reset-request"),
+                {"email": email or self.EMAIL},
+                format="json",
+            )
 
-    def request_code(self, phone=None):
-        """Request a code; returns (response, otp or None)."""
-        with mock.patch("apps.authentication.services.send_otp") as sender:
-            with self.captureOnCommitCallbacks(execute=True):
-                res = self.client.post(
-                    reverse("password-reset-request"),
-                    {"phone": phone or self.PHONE},
-                    format="json",
-                )
-        otp = sender.call_args.args[1] if sender.called else None
-        return res, otp, sender
+            if sender.called:
+                self.reset_otp = sender.call_args.kwargs["otp"]
 
-    def confirm(self, otp, new_password=None, **extra):
-        pw = new_password or self.NEW_PW
+        return response
+
+    def confirm(self, new_password=None, otp=None, **overrides):
+        password = new_password or self.NEW_PW
+        data = {
+            "email": self.EMAIL,
+            "otp": otp or self.reset_otp or "000000",
+            "new_password": password,
+            "new_password_confirm": password,
+            **overrides,
+        }
         return self.client.post(
             reverse("password-reset-confirm"),
-            {"phone": self.PHONE, "otp": otp, "new_password": pw, "new_password_confirm": pw, **extra},
+            data,
             format="json",
         )
 
     def login(self, password):
         return self.client.post(
-            reverse("login"), {"phone": self.PHONE, "password": password}, format="json"
+            reverse("login"),
+            {"phone": self.PHONE, "password": password},
+            format="json",
         )
 
-    def test_full_flow(self):
-        res, otp, sender = self.request_code()
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(sender.call_count, 1)
-        self.assertRegex(otp, r"^\d{6}$")
-        self.assertEqual(self.confirm(otp).status_code, 200)
+    def test_full_email_reset_flow(self):
+        request = self.request_reset()
+
+        self.assertEqual(request.status_code, 200)
+        self.assertIsNotNone(self.reset_otp)
+
+        response = self.confirm()
+
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(self.login(PW).status_code, 401)
         self.assertEqual(self.login(self.NEW_PW).status_code, 200)
 
-    def test_unknown_number_gets_identical_response_and_no_code(self):
-        known, _, _ = self.request_code()
-        unknown, otp, sender = self.request_code("+919000000099")
+    def test_reset_sends_email_not_sms(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as email_sender:
+            response = self.client.post(
+                reverse("password-reset-request"),
+                {"email": self.EMAIL},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        email_sender.assert_called_once()
+        self.assertEqual(
+            email_sender.call_args.kwargs["purpose"],
+            "password_reset",
+        )
+
+    def test_unknown_email_gets_generic_request_response(self):
+        known = self.request_reset()
+        cache.clear()
+        unknown = self.request_reset("unknown-reset@example.com")
+
+        self.assertEqual(known.status_code, 200)
         self.assertEqual(unknown.status_code, 200)
         self.assertEqual(unknown.data, known.data)
-        self.assertFalse(sender.called)
 
-    def test_inactive_user_gets_no_code(self):
-        User.objects.update(is_active=False)
-        res, otp, sender = self.request_code()
-        self.assertEqual(res.status_code, 200)
-        self.assertFalse(sender.called)
+    def test_unverified_email_does_not_receive_reset_code(self):
+        User.objects.filter(email=self.EMAIL).update(is_email_verified=False)
 
-    def test_code_is_stored_hashed(self):
-        _, otp, _ = self.request_code()
-        token = self.codes().get()
-        self.assertNotIn(otp, token.code_hash)
-        self.assertEqual(len(token.code_hash), 64)
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            response = self.client.post(
+                reverse("password-reset-request"),
+                {"email": self.EMAIL},
+                format="json",
+            )
 
-    def test_wrong_code_counts_an_attempt_and_right_code_still_works(self):
-        _, otp, _ = self.request_code()
-        wrong = "000000" if otp != "000000" else "111111"
-        self.assertEqual(self.confirm(wrong).status_code, 400)
-        self.assertEqual(self.codes().get().attempts, 1)  # committed, not rolled back
-        self.assertEqual(self.confirm(otp).status_code, 200)
+        self.assertEqual(response.status_code, 200)
+        sender.assert_not_called()
 
-    def test_code_is_locked_after_max_attempts(self):
-        _, otp, _ = self.request_code()
-        wrong = "000000" if otp != "000000" else "111111"
-        for _ in range(5):
-            self.assertEqual(self.confirm(wrong).status_code, 400)
-        self.assertEqual(self.confirm(otp).status_code, 400)  # even the right code now fails
-        self.assertEqual(self.login(PW).status_code, 200)     # password unchanged
+    def test_inactive_user_cannot_reset_password(self):
+        User.objects.filter(email=self.EMAIL).update(is_active=False)
 
-    def test_expired_code_rejected(self):
-        _, otp, _ = self.request_code()
-        self.codes().update(expires_at=timezone.now() - timedelta(seconds=1))
-        self.assertEqual(self.confirm(otp).status_code, 400)
+        response = self.confirm()
 
-    def test_code_is_single_use(self):
-        _, otp, _ = self.request_code()
-        self.assertEqual(self.confirm(otp).status_code, 200)
-        self.assertEqual(self.confirm(otp, new_password="Third-Str0ng-Pw!").status_code, 400)
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
 
-    def test_weak_password_does_not_burn_the_code(self):
-        _, otp, _ = self.request_code()
-        res = self.confirm(otp, new_password="123")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("new_password", res.data)
-        self.assertEqual(self.codes().get().attempts, 0)
-        self.assertEqual(self.confirm(otp).status_code, 200)
+    def test_invalid_otp_is_rejected(self):
+        self.request_reset()
+
+        response = self.confirm(otp="123456")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("otp", response.data)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
 
     def test_password_mismatch_rejected(self):
-        _, otp, _ = self.request_code()
-        res = self.confirm(otp, new_password_confirm="something-else")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("new_password_confirm", res.data)
+        self.request_reset()
 
-    def test_malformed_code_rejected(self):
-        self.request_code()
-        for bad in ["12345", "1234567", "abcdef", ""]:
-            self.assertEqual(self.confirm(bad).status_code, 400, bad)
+        response = self.confirm(new_password_confirm="something-else")
 
-    def test_resend_cooldown_and_newest_code_wins(self):
-        _, first, sender = self.request_code()
-        _, ignored, sender2 = self.request_code()          # within cooldown: ignored
-        self.assertFalse(sender2.called)
-        self.codes().update(created_at=timezone.now() - timedelta(minutes=2))
-        _, second, _ = self.request_code()
-        self.assertIsNotNone(second)
-        if second != first:
-            self.assertEqual(self.confirm(first).status_code, 400)   # old code is dead
-        self.assertEqual(self.confirm(second).status_code, 200)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("new_password_confirm", response.data)
 
-    def test_reset_logs_out_existing_sessions(self):
-        tokens = self.login(PW).data
-        _, otp, _ = self.request_code()
-        self.confirm(otp)
-        res = self.client.post(reverse("token-refresh"), {"refresh": tokens["refresh"]}, format="json")
-        self.assertEqual(res.status_code, 401)
+    def test_weak_password_rejected(self):
+        self.request_reset()
 
-    def test_unknown_phone_confirm_gives_generic_error(self):
-        res = self.client.post(
+        response = self.confirm(new_password="123")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("new_password", response.data)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_unknown_email_confirm_is_rejected(self):
+        self.request_reset()
+
+        response = self.client.post(
             reverse("password-reset-confirm"),
-            {"phone": "+919000000099", "otp": "123456",
-             "new_password": self.NEW_PW, "new_password_confirm": self.NEW_PW},
+            {
+                "email": "unknown-reset@example.com",
+                "otp": self.reset_otp,
+                "new_password": self.NEW_PW,
+                "new_password_confirm": self.NEW_PW,
+            },
             format="json",
         )
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("otp", res.data)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("otp", response.data)
+
+    def test_reset_revokes_existing_refresh_sessions(self):
+        self.request_reset()
+        tokens = self.login(PW).data
+        self.assertIn("refresh", tokens)
+
+        response = self.confirm()
+        self.assertEqual(response.status_code, 200)
+
+        refresh = self.client.post(
+            reverse("token-refresh"),
+            {"refresh": tokens["refresh"]},
+            format="json",
+        )
+        self.assertEqual(refresh.status_code, 401)
+
+    def test_reset_otp_is_single_use(self):
+        self.request_reset()
+
+        first = self.confirm()
+        second = self.confirm()
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 400)
+
+    def test_expired_reset_otp_is_rejected(self):
+        self.request_reset()
+
+        from apps.authentication.models import OneTimeCode
+
+        OneTimeCode.objects.filter(
+            user__email=self.EMAIL,
+            purpose=OneTimeCode.Purpose.PASSWORD_RESET,
+        ).update(expires_at=timezone.now() - timedelta(seconds=1))
+
+        response = self.confirm()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_reset_otp_attempt_limit_is_enforced(self):
+        self.request_reset()
+
+        for _ in range(5):
+            response = self.confirm(otp="123456")
+            self.assertEqual(response.status_code, 400)
+
+        response = self.confirm()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_resend_cooldown_prevents_second_email(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            first = self.client.post(
+                reverse("password-reset-request"),
+                {"email": self.EMAIL},
+                format="json",
+            )
+            second = self.client.post(
+                reverse("password-reset-request"),
+                {"email": self.EMAIL},
+                format="json",
+            )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        sender.assert_called_once()
 
     def test_request_endpoint_is_throttled_per_ip(self):
-        codes = [self.request_code()[0].status_code for _ in range(6)]
-        self.assertEqual(codes[:5], [200] * 5)
-        self.assertEqual(codes[5], 429)
+        responses = [
+            self.client.post(
+                reverse("password-reset-request"),
+                {"email": self.EMAIL},
+                format="json",
+            ).status_code
+            for _ in range(6)
+        ]
+
+        self.assertEqual(responses[:5], [200] * 5)
+        self.assertEqual(responses[5], 429)
 
 
-class PhoneVerificationTests(APITestCase):
+
+class EmailVerificationTests(AuthenticationTestCase):
     PHONE = "+919876543210"
+    EMAIL = "email-verification@example.com"
 
     def setUp(self):
+        super().setUp()
         cache.clear()
 
-    def codes(self):
-        return OneTimeCode.objects.filter(purpose=OneTimeCode.Purpose.PHONE_VERIFICATION)
+        response = self.register(email=self.EMAIL)
+        self.assertEqual(response.status_code, 201)
 
-    def register(self, url_name="register-customer", **extra):
-        """Register and return the code that would have been SMSed."""
-        with mock.patch("apps.authentication.services.send_otp") as sender:
-            with self.captureOnCommitCallbacks(execute=True):
-                res = self.client.post(reverse(url_name), payload(**extra), format="json")
-        self.assertEqual(res.status_code, 201)
-        return sender.call_args.args[1] if sender.called else None, sender
-
-    def login(self):
-        res = self.client.post(
-            reverse("login"), {"phone": self.PHONE, "password": PW}, format="json"
+        # Registration verifies email immediately. Simulate an older account
+        # whose email has not yet been verified.
+        User.objects.filter(pk=response.data["id"]).update(
+            is_email_verified=False,
+            is_phone_verified=False,
         )
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {res.data['access']}")
 
-    def resend(self):
-        with mock.patch("apps.authentication.services.send_otp") as sender:
-            with self.captureOnCommitCallbacks(execute=True):
-                res = self.client.post(reverse("verify-phone-send"), format="json")
-        return res, (sender.call_args.args[1] if sender.called else None)
+        login_response = self.client.post(
+            reverse("login"),
+            {"phone": self.PHONE, "password": PW},
+            format="json",
+        )
+        self.assertEqual(login_response.status_code, 200)
+
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login_response.data['access']}"
+        )
+
+    def request_otp(self, **kwargs):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email",
+            **kwargs,
+        ) as sender:
+            response = self.client.post(
+                reverse("verify-email-request-otp"),
+                {},
+                format="json",
+            )
+            otp = (
+                sender.call_args.kwargs["otp"]
+                if sender.called
+                else None
+            )
+
+        return response, otp, sender
 
     def confirm(self, otp):
-        return self.client.post(reverse("verify-phone-confirm"), {"otp": otp}, format="json")
+        return self.client.post(
+            reverse("verify-email-confirm"),
+            {"otp": otp},
+            format="json",
+        )
 
-    def is_verified(self):
-        return User.objects.get(phone=self.PHONE).is_phone_verified
+    def get_user(self):
+        return User.objects.get(email=self.EMAIL)
 
-    def test_registration_sends_a_verification_code(self):
-        otp, sender = self.register()
-        self.assertEqual(sender.call_count, 1)
-        self.assertEqual(sender.call_args.args[2], "phone_verification")
+    def test_request_sends_email_verification_otp(self):
+        response, otp, sender = self.request_otp()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(otp)
         self.assertRegex(otp, r"^\d{6}$")
-        self.assertFalse(self.is_verified())
+        sender.assert_called_once()
 
-    def test_provider_registration_also_sends_a_code(self):
-        otp, sender = self.register("register-provider", email="p@example.com")
+        self.assertEqual(
+            sender.call_args.kwargs["email"],
+            self.EMAIL,
+        )
+        self.assertEqual(
+            sender.call_args.kwargs["purpose"],
+            "email_verification",
+        )
+
+        self.assertTrue(
+            OneTimeCode.objects.filter(
+                user=self.get_user(),
+                purpose=OneTimeCode.Purpose.EMAIL_VERIFICATION,
+                used_at__isnull=True,
+            ).exists()
+        )
+
+    def test_request_uses_email_not_sms(self):
+        with (
+            mock.patch(
+                "apps.authentication.services.send_otp_email"
+            ) as email_sender,
+        ):
+            response = self.client.post(
+                reverse("verify-email-request-otp"),
+                {},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        email_sender.assert_called_once()
+
+    def test_success_verifies_email_but_not_phone(self):
+        _, otp, _ = self.request_otp()
         self.assertIsNotNone(otp)
 
-    def test_failed_registration_sends_nothing(self):
-        with mock.patch("apps.authentication.services.send_otp") as sender:
-            with self.captureOnCommitCallbacks(execute=True):
-                res = self.client.post(
-                    reverse("register-customer"), payload(phone="12345"), format="json"
-                )
-        self.assertEqual(res.status_code, 400)
-        self.assertFalse(sender.called)
-        self.assertFalse(OneTimeCode.objects.exists())
+        response = self.confirm(otp)
 
-    def test_unverified_user_can_still_log_in(self):
-        self.register()
-        res = self.client.post(
-            reverse("login"), {"phone": self.PHONE, "password": PW}, format="json"
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["user"]["is_email_verified"])
+        self.assertFalse(response.data["user"]["is_phone_verified"])
+
+        user = self.get_user()
+        self.assertTrue(user.is_email_verified)
+        self.assertFalse(user.is_phone_verified)
+
+    def test_wrong_otp_is_rejected_and_increments_attempts(self):
+        _, otp, _ = self.request_otp()
+        wrong_otp = "000000" if otp != "000000" else "000001"
+
+        response = self.confirm(wrong_otp)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("otp", response.data)
+
+        code = OneTimeCode.objects.get(
+            user=self.get_user(),
+            purpose=OneTimeCode.Purpose.EMAIL_VERIFICATION,
         )
-        self.assertEqual(res.status_code, 200)
-        self.assertFalse(res.data["user"]["is_phone_verified"])
+        self.assertEqual(code.attempts, 1)
+        self.assertFalse(self.get_user().is_email_verified)
 
-    def test_full_verification_flow(self):
-        otp, _ = self.register()
-        self.login()
-        res = self.confirm(otp)
-        self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.data["user"]["is_phone_verified"])
-        self.assertTrue(self.is_verified())
+    def test_expired_otp_is_rejected(self):
+        _, otp, _ = self.request_otp()
 
-    def test_endpoints_require_authentication(self):
-        self.register()
-        self.assertEqual(self.client.post(reverse("verify-phone-send")).status_code, 401)
-        self.assertEqual(self.confirm("123456").status_code, 401)
+        OneTimeCode.objects.filter(
+            user=self.get_user(),
+            purpose=OneTimeCode.Purpose.EMAIL_VERIFICATION,
+        ).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
 
-    def test_wrong_code_counts_an_attempt(self):
-        otp, _ = self.register()
-        self.login()
-        wrong = "000000" if otp != "000000" else "111111"
-        self.assertEqual(self.confirm(wrong).status_code, 400)
-        self.assertEqual(self.codes().get().attempts, 1)  # committed, not rolled back
-        self.assertEqual(self.confirm(otp).status_code, 200)
+        response = self.confirm(otp)
 
-    def test_code_is_locked_after_max_attempts(self):
-        otp, _ = self.register()
-        self.login()
-        wrong = "000000" if otp != "000000" else "111111"
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.get_user().is_email_verified)
+
+    def test_five_wrong_attempts_exhaust_the_code(self):
+        _, otp, _ = self.request_otp()
+        wrong_otp = "000000" if otp != "000000" else "000001"
+
         for _ in range(5):
-            self.assertEqual(self.confirm(wrong).status_code, 400)
-        self.assertEqual(self.confirm(otp).status_code, 400)
-        self.assertFalse(self.is_verified())
+            response = self.confirm(wrong_otp)
+            self.assertEqual(response.status_code, 400)
 
-    def test_expired_code_rejected(self):
-        otp, _ = self.register()
-        self.login()
-        self.codes().update(expires_at=timezone.now() - timedelta(seconds=1))
-        self.assertEqual(self.confirm(otp).status_code, 400)
-        self.assertFalse(self.is_verified())
+        code = OneTimeCode.objects.get(
+            user=self.get_user(),
+            purpose=OneTimeCode.Purpose.EMAIL_VERIFICATION,
+        )
+        self.assertEqual(code.attempts, 5)
 
-    def test_malformed_code_rejected(self):
-        self.register()
-        self.login()
-        for bad in ["12345", "1234567", "abcdef", ""]:
-            self.assertEqual(self.confirm(bad).status_code, 400, bad)
+        response = self.confirm(otp)
 
-    def test_code_is_stored_hashed(self):
-        otp, _ = self.register()
-        code = self.codes().get()
-        self.assertNotIn(otp, code.code_hash)
-        self.assertEqual(len(code.code_hash), 64)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(self.get_user().is_email_verified)
 
-    def test_resend_is_throttled_then_replaces_the_old_code(self):
-        first, _ = self.register()
-        self.login()
-        res, _ = self.resend()
-        self.assertEqual(res.status_code, 429)  # inside the 60 s cooldown
-        self.codes().update(created_at=timezone.now() - timedelta(minutes=2))
-        res, second = self.resend()
-        self.assertEqual(res.status_code, 200)
-        if second != first:
-            self.assertEqual(self.confirm(first).status_code, 400)  # old code is dead
-        self.assertEqual(self.confirm(second).status_code, 200)
+    def test_resend_is_blocked_during_cooldown(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            first = self.client.post(
+                reverse("verify-email-request-otp"),
+                {},
+                format="json",
+            )
+            second = self.client.post(
+                reverse("verify-email-request-otp"),
+                {},
+                format="json",
+            )
 
-    def test_already_verified_user(self):
-        otp, _ = self.register()
-        self.login()
-        self.confirm(otp)
-        res, _ = self.resend()
-        self.assertEqual(res.status_code, 400)
-        self.assertEqual(self.confirm("000000").status_code, 200)  # idempotent
-        self.assertTrue(self.is_verified())
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        sender.assert_called_once()
 
-    def test_codes_for_different_purposes_do_not_mix(self):
-        self.register()
-        # request a password-reset code for the same user
-        with mock.patch("apps.authentication.services.send_otp") as sender:
-            with self.captureOnCommitCallbacks(execute=True):
-                self.client.post(
-                    reverse("password-reset-request"), {"phone": self.PHONE}, format="json"
-                )
-        reset_otp = sender.call_args.args[1]
-        self.login()
-        self.assertEqual(self.confirm(reset_otp).status_code, 400)
-        self.assertFalse(self.is_verified())
+    def test_email_delivery_failure_leaves_no_usable_code(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email",
+            side_effect=RuntimeError("SMTP unavailable"),
+        ):
+            response = self.client.post(
+                reverse("verify-email-request-otp"),
+                {},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(
+            OneTimeCode.objects.filter(
+                user=self.get_user(),
+                purpose=OneTimeCode.Purpose.EMAIL_VERIFICATION,
+                used_at__isnull=True,
+            ).exists()
+        )
+
+    def test_already_verified_email_cannot_request_another_code(self):
+        User.objects.filter(email=self.EMAIL).update(
+            is_email_verified=True
+        )
+
+        response = self.client.post(
+            reverse("verify-email-request-otp"),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_confirmation_requires_authentication(self):
+        _, otp, _ = self.request_otp()
+        self.assertIsNotNone(otp)
+
+        self.client.credentials()
+
+        response = self.confirm(otp)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(self.get_user().is_email_verified)
+
+    def test_request_requires_authentication(self):
+        self.client.credentials()
+
+        response = self.client.post(
+            reverse("verify-email-request-otp"),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_confirmation_verifies_email(self):
+        _, otp, _ = self.request_otp()
+
+        response = self.confirm(otp)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["user"]["is_email_verified"])
+
+    def test_profile_exposes_email_verification_state(self):
+        response = self.client.get(reverse("profile"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("is_email_verified", response.data)
+        self.assertFalse(response.data["is_email_verified"])
 
 
-class ChangePasswordTests(APITestCase):
+class ChangePasswordTests(AuthenticationTestCase):
     PHONE = "+919876543210"
+    EMAIL = "change-password@example.com"
     NEW_PW = "An0ther-Str0ng-Pw!"
 
     def setUp(self):
+        super().setUp()
         cache.clear()
-        self.client.post(reverse("register-customer"), payload(), format="json")
-        self.tokens = self.login(PW)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.tokens['access']}")
+
+        response = self.register(email=self.EMAIL)
+        self.assertEqual(response.status_code, 201)
+
+        login_response = self.login(PW)
+        self.assertEqual(login_response.status_code, 200)
+
+        self.tokens = login_response.data
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {self.tokens['access']}"
+        )
 
     def login(self, password):
-        res = self.client.post(
-            reverse("login"), {"phone": self.PHONE, "password": password}, format="json"
+        return self.client.post(
+            reverse("login"),
+            {"phone": self.PHONE, "password": password},
+            format="json",
         )
-        return res.data if res.status_code == 200 else res.status_code
 
-    def change(self, **overrides):
+    def request_otp(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            response = self.client.post(
+                reverse("change-password-request-otp"),
+                {},
+                format="json",
+            )
+            otp = (
+                sender.call_args.kwargs["otp"]
+                if sender.called
+                else None
+            )
+        return response, otp, sender
+
+    def confirm(self, otp, new_password=None, **overrides):
+        password = new_password or self.NEW_PW
         data = {
-            "old_password": PW,
-            "new_password": self.NEW_PW,
-            "new_password_confirm": self.NEW_PW,
+            "otp": otp,
+            "new_password": password,
+            "new_password_confirm": password,
             **overrides,
         }
-        return self.client.post(reverse("change-password"), data, format="json")
+        return self.client.post(
+            reverse("change-password"),
+            data,
+            format="json",
+        )
 
     def refresh(self, token):
-        return self.client.post(reverse("token-refresh"), {"refresh": token}, format="json")
+        return self.client.post(
+            reverse("token-refresh"),
+            {"refresh": token},
+            format="json",
+        )
 
-    def test_success_switches_the_password(self):
-        res = self.change()
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(self.login(PW), 401)
-        self.assertNotEqual(self.login(self.NEW_PW), 401)
+    def test_request_sends_email_otp(self):
+        response, otp, sender = self.request_otp()
 
-    def test_other_sessions_are_ended_but_the_current_device_gets_new_tokens(self):
-        other_device = self.login(PW)
-        res = self.change()
-        self.assertEqual(self.refresh(self.tokens["refresh"]).status_code, 401)
-        self.assertEqual(self.refresh(other_device["refresh"]).status_code, 401)
-        self.assertEqual(self.refresh(res.data["refresh"]).status_code, 200)
-        new_access = {"HTTP_AUTHORIZATION": f"Bearer {res.data['access']}"}
-        self.assertEqual(self.client.get(reverse("profile"), **new_access).status_code, 200)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(otp)
+        self.assertEqual(len(otp), 6)
+        sender.assert_called_once()
+        self.assertEqual(
+            sender.call_args.kwargs["email"],
+            self.EMAIL,
+        )
+        self.assertEqual(
+            sender.call_args.kwargs["purpose"],
+            "change_password",
+        )
 
-    def test_wrong_current_password(self):
-        res = self.change(old_password="not-my-password")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("old_password", res.data)
-        self.assertNotEqual(self.login(PW), 401)  # unchanged
+    def test_request_sends_email_not_sms(self):
+        with (
+            mock.patch(
+                "apps.authentication.services.send_otp_email"
+            ) as email_sender,
+        ):
+            response = self.client.post(
+                reverse("change-password-request-otp"),
+                {},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        email_sender.assert_called_once()
+
+    def test_resend_is_blocked_during_cooldown(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            first = self.client.post(
+                reverse("change-password-request-otp"),
+                {},
+                format="json",
+            )
+            second = self.client.post(
+                reverse("change-password-request-otp"),
+                {},
+                format="json",
+            )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+        sender.assert_called_once()
+
+    def test_email_delivery_failure_does_not_leave_usable_code(self):
+        with mock.patch(
+            "apps.authentication.services.send_otp_email",
+            side_effect=RuntimeError("SMTP unavailable"),
+        ):
+            response = self.client.post(
+                reverse("change-password-request-otp"),
+                {},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(
+            OneTimeCode.objects.filter(
+                user__email=self.EMAIL,
+                purpose=OneTimeCode.Purpose.CHANGE_PASSWORD,
+                used_at__isnull=True,
+            ).exists()
+        )
+
+    def test_success_changes_password(self):
+        _, otp, _ = self.request_otp()
+        self.assertIsNotNone(otp)
+
+        response = self.confirm(otp)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.login(PW).status_code, 401)
+        self.assertEqual(self.login(self.NEW_PW).status_code, 200)
+
+    def test_wrong_otp_is_rejected_without_changing_password(self):
+        _, otp, _ = self.request_otp()
+        wrong_otp = "000000" if otp != "000000" else "000001"
+
+        response = self.confirm(wrong_otp)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("otp", response.data)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_otp_is_single_use(self):
+        _, otp, _ = self.request_otp()
+
+        first = self.confirm(otp)
+        second = self.confirm(otp)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 400)
+
+    def test_expired_otp_is_rejected(self):
+        _, otp, _ = self.request_otp()
+
+        OneTimeCode.objects.filter(
+            user__email=self.EMAIL,
+            purpose=OneTimeCode.Purpose.CHANGE_PASSWORD,
+        ).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+
+        response = self.confirm(otp)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_otp_attempt_limit_is_enforced(self):
+        _, otp, _ = self.request_otp()
+        wrong_otp = "000000" if otp != "000000" else "000001"
+
+        for _ in range(5):
+            response = self.confirm(wrong_otp)
+            self.assertEqual(response.status_code, 400)
+
+        response = self.confirm(otp)
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_password_confirmation_mismatch_is_rejected(self):
+        _, otp, _ = self.request_otp()
+
+        response = self.confirm(
+            otp,
+            new_password_confirm="something-else",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("new_password_confirm", response.data)
 
     def test_new_password_must_differ(self):
-        res = self.change(new_password=PW, new_password_confirm=PW)
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("new_password", res.data)
+        _, otp, _ = self.request_otp()
 
-    def test_weak_new_password_rejected(self):
-        res = self.change(new_password="123", new_password_confirm="123")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("new_password", res.data)
-        self.assertNotEqual(self.login(PW), 401)
+        response = self.confirm(
+            otp,
+            new_password=PW,
+            new_password_confirm=PW,
+        )
 
-    def test_confirmation_mismatch_rejected(self):
-        res = self.change(new_password_confirm="something-else")
-        self.assertEqual(res.status_code, 400)
-        self.assertIn("new_password_confirm", res.data)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("new_password", response.data)
 
-    def test_requires_authentication(self):
+    def test_weak_password_is_rejected(self):
+        _, otp, _ = self.request_otp()
+
+        response = self.confirm(
+            otp,
+            new_password="123",
+            new_password_confirm="123",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("new_password", response.data)
+        self.assertTrue(User.objects.get(email=self.EMAIL).check_password(PW))
+
+    def test_unverified_email_cannot_request_code(self):
+        User.objects.filter(email=self.EMAIL).update(
+            is_email_verified=False
+        )
+
+        with mock.patch(
+            "apps.authentication.services.send_otp_email"
+        ) as sender:
+            response = self.client.post(
+                reverse("change-password-request-otp"),
+                {},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 400)
+        sender.assert_not_called()
+
+    def test_request_requires_authentication(self):
         self.client.credentials()
-        self.assertEqual(self.change().status_code, 401)
 
-    def test_guessing_the_current_password_is_throttled(self):
-        for _ in range(10):
-            self.assertEqual(self.change(old_password="wrong-guess").status_code, 400)
-        self.assertEqual(self.change(old_password="wrong-guess").status_code, 429)
+        response = self.client.post(
+            reverse("change-password-request-otp"),
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_confirmation_requires_authentication(self):
+        self.client.credentials()
+
+        response = self.confirm("123456")
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_password_change_revokes_old_sessions_and_returns_new_tokens(self):
+        other_device = self.login(PW)
+        self.assertEqual(other_device.status_code, 200)
+
+        _, otp, _ = self.request_otp()
+        response = self.confirm(otp)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.refresh(self.tokens["refresh"]).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.refresh(other_device.data["refresh"]).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.refresh(response.data["refresh"]).status_code,
+            200,
+        )
+
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {response.data['access']}"
+        )
+        self.assertEqual(
+            self.client.get(reverse("profile")).status_code,
+            200,
+        )

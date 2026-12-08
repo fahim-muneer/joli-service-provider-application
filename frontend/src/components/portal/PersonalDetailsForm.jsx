@@ -106,11 +106,8 @@ export default function PersonalDetailsForm({ profile }) {
             disabled
           />
           <small className="profile-field-help">
-            {profile.is_phone_verified
-              ? "Your phone number is verified."
-              : "Your phone number is not verified yet."}
-            {" "}
-            Phone number changes require a separate verification process.
+            Your phone number is used as your account contact number.
+            Changes are confirmed using an OTP sent to your registered email.
           </small>
         </label>
 

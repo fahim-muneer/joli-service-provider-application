@@ -213,3 +213,107 @@ class ProviderAvailability(models.Model):
     def __str__(self):
         kind = "available" if self.is_available else "blocked"
         return f"{self.available_date} {self.start_time}-{self.end_time} ({kind})"
+
+
+
+class ProviderPayoutDestination(models.Model):
+    """A provider's encrypted bank-transfer or UPI destination.
+
+    Destination records are retained as history. Approved records should
+    not be edited in place; replacement submissions create new records.
+    """
+
+    class Method(models.TextChoices):
+        BANK_TRANSFER = "bank_transfer", "Bank transfer"
+        UPI = "upi", "UPI"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        SUPERSEDED = "superseded", "Superseded"
+
+    provider = models.ForeignKey(
+        ProviderProfile,
+        on_delete=models.PROTECT,
+        related_name="payout_destinations",
+    )
+
+    method = models.CharField(
+        max_length=20,
+        choices=Method.choices,
+    )
+
+    # Bank-transfer details
+    account_holder_name = models.CharField(max_length=150, blank=True)
+    bank_name = models.CharField(max_length=150, blank=True)
+    account_number_encrypted = models.TextField(blank=True)
+    ifsc_code = models.CharField(max_length=11, blank=True)
+
+    # UPI details
+    upi_id_encrypted = models.TextField(blank=True)
+
+    status = models.CharField(
+        max_length=12,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reviewed_payout_destinations",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "provider_payout_destinations"
+        ordering = ["-submitted_at", "-id"]
+        indexes = [
+            models.Index(fields=["provider", "method", "status"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "method"],
+                condition=Q(status="pending"),
+                name="uniq_pending_provider_payout_destination",
+            ),
+            models.UniqueConstraint(
+                fields=["provider", "method"],
+                condition=Q(status="approved"),
+                name="uniq_approved_provider_payout_destination",
+            ),
+        ]
+
+    def set_account_number(self, value):
+        from .encryption import encrypt_sensitive_value
+
+        self.account_number_encrypted = encrypt_sensitive_value(value)
+
+    def get_account_number(self):
+        from .encryption import decrypt_sensitive_value
+
+        return decrypt_sensitive_value(self.account_number_encrypted)
+
+    def set_upi_id(self, value):
+        from .encryption import encrypt_sensitive_value
+
+        self.upi_id_encrypted = encrypt_sensitive_value(value)
+
+    def get_upi_id(self):
+        from .encryption import decrypt_sensitive_value
+
+        return decrypt_sensitive_value(self.upi_id_encrypted)
+
+    def __str__(self):
+        return (
+            f"Payout destination {self.pk}: "
+            f"provider {self.provider_id} ({self.method}, {self.status})"
+        )

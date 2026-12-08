@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import AdminShell from "./components/portal/AdminShell";
@@ -11,43 +12,54 @@ import PortalSoon from "./pages/PortalSoon";
 import Register from "./pages/Register";
 import ServiceDetails from "./pages/ServiceDetails";
 import Services from "./pages/Services";
-import VerifyPhone from "./pages/VerifyPhone";
-import Bookings from "./pages/Bookings";
-import BookingDetail from "./pages/BookingDetail";
-import AdminCategories from "./pages/admin/Categories";
-import AdminDashboard from "./pages/admin/Dashboard";
-import AdminProviderDetail from "./pages/admin/ProviderDetail";
-import AdminProviders from "./pages/admin/Providers";
-import AdminBookings from "./pages/admin/Bookings";
-import ProviderAreas from "./pages/provider/Areas";
-import ProviderDocuments from "./pages/provider/Documents";
-import ProviderOverview from "./pages/provider/Overview";
-import ProviderProfile from "./pages/provider/Profile";
-import ProviderSchedule from "./pages/provider/Schedule";
-import ProviderServices from "./pages/provider/Services";
-import ProviderRequests from "./pages/provider/Requests";
-import ProviderPayment from "./pages/provider/Payment";
-import ProviderBookings from "./pages/provider/Bookings";
-import ProviderNotifications from "./pages/provider/Notifications";
-import AdminPayments from "./pages/admin/Payments";
-import AdminCustomerPayments from "./pages/admin/CustomerPayments";
-import AdminCompletionReports from "./pages/admin/CompletionReports";
-import AdminCustomerPaymentDetail from "./pages/admin/CustomerPaymentDetail";
-import AdminServices from "./pages/admin/Services";
-import AdminCustomers from "./pages/admin/Customers";
-import AdminCustomerDetail from "./pages/admin/CustomerDetail";
-import AdminAreas from "./pages/admin/Areas";
-import AdminCities from "./pages/admin/Cities";
-import ProviderReviews from "./pages/provider/Reviews";
-import AdminReviews from "./pages/admin/Reviews";
-import AdminNotifications from "./pages/admin/Notifications";
-import AdminSettings from "./pages/admin/Settings";
-import Account from "./pages/Account";
+const VerifyPhone = lazy(() => import("./pages/VerifyPhone"));
+const Bookings = lazy(() => import("./pages/Bookings"));
+const BookingDetail = lazy(() => import("./pages/BookingDetail"));
+const AdminCategories = lazy(() => import("./pages/admin/Categories"));
+const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
+const AdminProviderDetail = lazy(() => import("./pages/admin/ProviderDetail"));
+const AdminProviders = lazy(() => import("./pages/admin/Providers"));
+const AdminBookings = lazy(() => import("./pages/admin/Bookings"));
+const ProviderAreas = lazy(() => import("./pages/provider/Areas"));
+const ProviderDocuments = lazy(() => import("./pages/provider/Documents"));
+const ProviderOverview = lazy(() => import("./pages/provider/Overview"));
+const ProviderProfile = lazy(() => import("./pages/provider/Profile"));
+const ProviderSchedule = lazy(() => import("./pages/provider/Schedule"));
+const ProviderServices = lazy(() => import("./pages/provider/Services"));
+const ProviderRequests = lazy(() => import("./pages/provider/Requests"));
+const ProviderPayment = lazy(() => import("./pages/provider/Payment"));
+const ProviderBookings = lazy(() => import("./pages/provider/Bookings"));
+const ProviderNotifications = lazy(() => import("./pages/provider/Notifications"));
+const AdminPayments = lazy(() => import("./pages/admin/Payments"));
+const AdminPayoutDestinations = lazy(
+  () => import("./pages/admin/PayoutDestinations"),
+);
+const AdminPayoutDestinationDetail = lazy(
+  () => import("./pages/admin/PayoutDestinationDetail"),
+);
+const AdminCustomerPayments = lazy(() => import("./pages/admin/CustomerPayments"));
+const AdminCompletionReports = lazy(() => import("./pages/admin/CompletionReports"));
+const AdminCustomerPaymentDetail = lazy(() => import("./pages/admin/CustomerPaymentDetail"));
+const AdminServices = lazy(() => import("./pages/admin/Services"));
+const AdminCustomers = lazy(() => import("./pages/admin/Customers"));
+const AdminCustomerDetail = lazy(() => import("./pages/admin/CustomerDetail"));
+const AdminAreas = lazy(() => import("./pages/admin/Areas"));
+const AdminCities = lazy(() => import("./pages/admin/Cities"));
+const ProviderReviews = lazy(() => import("./pages/provider/Reviews"));
+const AdminReviews = lazy(() => import("./pages/admin/Reviews"));
+const AdminNotifications = lazy(() => import("./pages/admin/Notifications"));
+const AdminSettings = lazy(() => import("./pages/admin/Settings"));
+const Account = lazy(() => import("./pages/Account"));
+
+const ProviderBankDetails = lazy(
+  () => import("./pages/provider/BankDetails")
+);
 
 
 export default function App() {
   return (
-    <Routes>
+    <Suspense fallback={<div role="status">Loading page...</div>}>
+      <Routes>
       {/* Customer portal */}
       <Route element={<Layout />}>
         <Route index element={<Home />} />
@@ -94,6 +106,7 @@ export default function App() {
             <Route path="services" element={<ProviderServices />} />
             <Route path="areas" element={<ProviderAreas />} />
             <Route path="documents" element={<ProviderDocuments />} />
+            <Route path="bank-details" element={<ProviderBankDetails />} />
             <Route path="schedule" element={<ProviderSchedule />} />
             <Route path="requests" element={<ProviderRequests />} />
             <Route path="bookings" element={<ProviderBookings />} />
@@ -155,6 +168,14 @@ export default function App() {
 
             <Route path="payments" element={<AdminPayments />} />
             <Route
+              path="payout-destinations"
+              element={<AdminPayoutDestinations />}
+            />
+            <Route
+              path="payout-destinations/:id"
+              element={<AdminPayoutDestinationDetail />}
+            />
+            <Route
               path="notifications"
               element={<AdminNotifications />}
             />
@@ -165,6 +186,7 @@ export default function App() {
           </Route>
         </Route>
       </Route>
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

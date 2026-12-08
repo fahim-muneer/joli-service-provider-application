@@ -14,7 +14,6 @@ from apps.locations.pagination import StandardPagination
 from apps.services.models import Service
 from apps.providers import selectors as provider_selectors
 from apps.users.permissions import (
-    HasVerifiedPhone,
     IsAdminRole,
     IsCustomerRole,
     IsProviderRole,
@@ -74,7 +73,7 @@ class BookingListCreateView(generics.ListAPIView):
 
     def get_permissions(self):
         if self.request.method == "POST":
-            return [IsCustomerRole(), HasVerifiedPhone()]
+            return [IsCustomerRole()]
         return [IsCustomerRole()]
 
     def get_queryset(self):

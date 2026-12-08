@@ -184,3 +184,26 @@ def fetch_refund(gateway_refund_id):
         )
 
     return response
+
+def fetch_payment(gateway_payment_id):
+    """Fetch the authoritative payment status from Razorpay."""
+    if not gateway_payment_id:
+        raise RazorpayGatewayError(
+            "The Razorpay payment ID is missing."
+        )
+
+    client = get_client()
+
+    try:
+        response = client.payment.fetch(gateway_payment_id)
+    except Exception as exc:
+        raise RazorpayGatewayError(
+            "Unable to retrieve the Razorpay payment status."
+        ) from exc
+
+    if not isinstance(response, dict) or not response.get("id"):
+        raise RazorpayGatewayError(
+            "Razorpay returned an invalid payment response."
+        )
+
+    return response
