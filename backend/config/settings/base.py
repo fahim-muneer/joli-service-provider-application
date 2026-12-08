@@ -210,6 +210,7 @@ DEFAULT_FROM_EMAIL = os.getenv(
 
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
+BREVO_API_KEY = os.getenv("BREVO_API_KEY", "").strip()
 
 if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise ValueError("EMAIL_USE_TLS and EMAIL_USE_SSL cannot both be enabled.")
