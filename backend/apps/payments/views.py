@@ -142,14 +142,17 @@ class VerifyRazorpayPaymentView(APIView):
                 "payment_id": verified_payment.pk,
                 "status": verified_payment.status,
                 "message": (
-                    "Payment signature verified. Waiting for Razorpay "
-                    "capture confirmation."
+                    "Payment captured successfully."
+                    if verified_payment.status == Payment.Status.CAPTURED
+                    else (
+                        "Payment is authorized. Waiting for capture confirmation."
+                        if verified_payment.status == Payment.Status.AUTHORIZED
+                        else "Payment verification completed."
+                    )
                 ),
             },
             status=status.HTTP_200_OK,
         )
-
-
 class PaymentHistoryView(generics.ListAPIView):
     """List payments belonging only to the authenticated customer."""
 

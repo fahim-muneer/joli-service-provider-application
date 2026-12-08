@@ -91,13 +91,11 @@ def submission_blockers(profile) -> list[str]:
     Empty list = ready. Empty also when submitting makes no sense for the status."""
     if profile.approval_status not in SUBMITTABLE_STATUSES:
         return []
+
     blockers = []
-    if not profile.user.is_phone_verified:
-        blockers.append("Verify your phone number.")
     if not has_required_document(profile):
         blockers.append("Upload an ID proof.")
     return blockers
-
 
 def can_submit(profile) -> bool:
     return profile.approval_status in SUBMITTABLE_STATUSES and not submission_blockers(profile)

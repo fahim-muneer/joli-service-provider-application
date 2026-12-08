@@ -293,6 +293,15 @@ class ProviderPayout(models.Model):
         related_name="payouts",
     )
 
+    destination = models.ForeignKey(
+        "providers.ProviderPayoutDestination",
+        on_delete=models.PROTECT,
+        related_name="payouts",
+        null=True,
+        blank=True,
+    )
+
+
     amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,

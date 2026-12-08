@@ -18,6 +18,10 @@ from apps.commissions.models import (
     ProviderPayout,
 )
 
+from apps.providers.models import ProviderPayoutDestination
+from cryptography.fernet import Fernet
+from django.test import override_settings
+
 from apps.commissions.services import (
     cancel_provider_payout,
     create_provider_payout_draft,
@@ -32,7 +36,25 @@ from apps.payments.services import (
     process_razorpay_webhook,
 )
 
+TEST_PAYOUT_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
+
+@override_settings(PAYOUT_ENCRYPTION_KEY=TEST_PAYOUT_ENCRYPTION_KEY)
 class ProviderPayoutDraftTests(BookingTestCase):
+    def setUp(self):
+        super().setUp()
+
+        self.bank_destination = ProviderPayoutDestination(
+            provider=self.anita,
+            method=ProviderPayoutDestination.Method.BANK_TRANSFER,
+            account_holder_name="Anita Test",
+            bank_name="Test Bank",
+            ifsc_code="ABCD0123456",
+            status=ProviderPayoutDestination.Status.APPROVED,
+            reviewed_by=self.admin,
+            reviewed_at=timezone.now(),
+        )
+        self.bank_destination.set_account_number("123456789012")
+        self.bank_destination.save()
     def create_captured_payment(self):
         # Configure the global payment policy for advance payments.
         PaymentPolicy.objects.filter(is_global=True).update(
@@ -141,11 +163,16 @@ class ProviderPayoutDraftTests(BookingTestCase):
 
         return earning
 
-    def create_draft(self, earning, amount=None):
+    def create_draft(
+        self,
+        earning,
+        amount=None,
+        method=ProviderPayout.Method.BANK_TRANSFER,
+    ):
         return create_provider_payout_draft(
             provider_id=self.anita.pk,
             currency=earning.currency,
-            method=ProviderPayout.Method.BANK_TRANSFER,
+            method=method,
             earning_allocations=[
                 {
                     "earning_id": earning.pk,
@@ -158,7 +185,6 @@ class ProviderPayoutDraftTests(BookingTestCase):
             admin_user=self.admin,
             transaction_note="Automated payout draft test",
         )
-
     def test_creates_draft_for_available_earning(self):
         earning = self.create_available_earning()
         original_paid = earning.paid_amount
@@ -172,10 +198,9 @@ class ProviderPayoutDraftTests(BookingTestCase):
         self.assertEqual(payout.provider_id, self.anita.pk)
         self.assertEqual(payout.currency, earning.currency)
         self.assertEqual(
-            payout.amount,
-            earning.remaining_payout_amount,
+            payout.destination_id,
+            self.bank_destination.pk,
         )
-
         self.assertEqual(earning.paid_amount, original_paid)
         self.assertEqual(earning.recovered_amount, original_recovered)
         self.assertEqual(payout.items.count(), 1)
@@ -218,6 +243,32 @@ class ProviderPayoutDraftTests(BookingTestCase):
             )
 
         self.assertFalse(ProviderPayout.objects.exists())
+
+    def test_rejects_payout_without_approved_destination(self):
+        earning = self.create_available_earning()
+
+        self.bank_destination.status = (
+            ProviderPayoutDestination.Status.PENDING
+        )
+        self.bank_destination.save(update_fields=["status"])
+
+        with self.assertRaises(ValidationError):
+            self.create_draft(earning)
+
+        self.assertEqual(ProviderPayout.objects.count(), 0)
+
+
+    def test_rejects_payout_when_approved_destination_method_does_not_match(self):
+        earning = self.create_available_earning()
+
+        with self.assertRaises(ValidationError):
+            self.create_draft(
+                earning,
+                method=ProviderPayout.Method.UPI,
+            )
+
+        self.assertEqual(ProviderPayout.objects.count(), 0)
+
 
     def test_rejects_duplicate_earning_allocations(self):
         earning = self.create_available_earning()

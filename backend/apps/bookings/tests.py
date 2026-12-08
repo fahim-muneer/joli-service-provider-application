@@ -203,15 +203,44 @@ class CreateBookingTests(BookingTestCase):
         self.assertEqual(res.status_code, 400)
         self.assertIn("not available in your city", str(res.data["service"]))
 
+
     def test_access_rules(self):
-        self.assertEqual(APIClient().post(reverse("booking-list"), self.body(), format="json").status_code, 401)
+        self.assertEqual(
+            APIClient().post(
+                reverse("booking-list"), self.body(), format="json"
+            ).status_code,
+            401,
+        )
+
         for user in (self.anita.user, self.admin):
             self.as_user(user)
             self.assertEqual(self.book().status_code, 403)
-        self.as_user(make_user(User.Role.CUSTOMER, "+919820000003", verified=False))
-        res = self.book()
-        self.assertEqual(res.status_code, 403)                          # needs a verified phone
-        self.assertIn("Verify your phone", str(res.data))
+
+        unverified_customer = make_user(
+            User.Role.CUSTOMER,
+            "+919820000003",
+            verified=False,
+        )
+        unverified_address = CustomerAddress.objects.create(
+            user=unverified_customer,
+            area=self.area,
+            label="Home",
+            address_line="25 Unverified Customer Street",
+            is_default=True,
+        )
+
+        self.as_user(unverified_customer)
+        res = self.client.post(
+            reverse("booking-list"),
+            self.body(address=unverified_address.pk),
+            format="json",
+        )
+
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertFalse(unverified_customer.is_phone_verified)
+
+        booking = Booking.objects.get()
+        self.assertEqual(booking.customer, unverified_customer)
 
     def test_database_rules(self):
         base = dict(

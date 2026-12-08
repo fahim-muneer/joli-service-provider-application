@@ -60,7 +60,8 @@ export default function Providers() {
               {list.data.results.map((p) => (
                 <tr key={p.id}>
                   <td><div className="who"><span className="avatar">{initials(p.full_name)}</span><span>{p.business_name || p.full_name}</span></div></td>
-                  <td>{p.phone}{!p.is_phone_verified && <small className="muted" style={{ display: "block" }}>not verified</small>}</td>
+                  <td>{p.phone || "—"}</td>
+
                   <td>{p.email}</td>
                   <td><StatusBadge table={ADMIN_PROVIDER_STATUS} value={p.approval_status} /></td>
                   <td>{p.documents_count}{p.pending_documents_count > 0 && <small className="muted" style={{ display: "block" }}>{p.pending_documents_count} to review</small>}</td>

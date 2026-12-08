@@ -11,6 +11,7 @@ from .models import (
     ProviderArea,
     ProviderAvailability,
     ProviderDocument,
+    ProviderPayoutDestination,
     ProviderProfile,
     ProviderService,
     ProviderStatusHistory,
@@ -30,7 +31,6 @@ class ProviderProfileSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="user.full_name", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
-    is_phone_verified = serializers.BooleanField(source="user.is_phone_verified", read_only=True)
     can_submit = serializers.SerializerMethodField()
     submission_blockers = serializers.SerializerMethodField()
 
@@ -38,7 +38,7 @@ class ProviderProfileSerializer(serializers.ModelSerializer):
         model = ProviderProfile
         fields = [
             "id", "business_name", "bio", "experience_years", "languages",
-            "full_name", "phone", "email", "is_phone_verified",
+            "full_name", "phone", "email",
             "approval_status", "rejection_reason", "is_available", "applied_at",
             "can_submit", "submission_blockers",
         ]
@@ -73,6 +73,204 @@ class ProviderDocumentSerializer(serializers.ModelSerializer):
     def get_download_url(self, obj):
         return reverse(self.file_route, args=[obj.pk], request=self.context.get("request"))
 
+
+class ProviderPayoutDestinationCreateSerializer(serializers.Serializer):
+    method = serializers.ChoiceField(
+        choices=ProviderPayoutDestination.Method.choices,
+    )
+    account_holder_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, trim_whitespace=True,
+    )
+    bank_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, trim_whitespace=True,
+    )
+    account_number = serializers.RegexField(
+        regex=r"^[0-9]{8,18}$",
+        required=False,
+        max_length=18,
+        trim_whitespace=True,
+    )
+    ifsc_code = serializers.RegexField(
+        regex=r"^[A-Z]{4}0[A-Z0-9]{6}$",
+        required=False,
+        max_length=11,
+        trim_whitespace=True,
+    )
+    upi_id = serializers.RegexField(
+        regex=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}@[A-Za-z][A-Za-z0-9.-]{0,62}$",
+        required=False,
+        max_length=320,
+        trim_whitespace=True,
+    )
+
+    def validate(self, attrs):
+        method = attrs["method"]
+
+        if method == ProviderPayoutDestination.Method.BANK_TRANSFER:
+            required = (
+                "account_holder_name",
+                "bank_name",
+                "account_number",
+                "ifsc_code",
+            )
+            missing = [
+                field for field in required
+                if not attrs.get(field, "").strip()
+            ]
+            if missing:
+                raise serializers.ValidationError({
+                    field: "This field is required for bank transfers."
+                    for field in missing
+                })
+
+            if attrs.get("upi_id"):
+                raise serializers.ValidationError({
+                    "upi_id": "Do not provide a UPI ID for bank transfers."
+                })
+
+            attrs["account_holder_name"] = attrs["account_holder_name"].strip()
+            attrs["bank_name"] = attrs["bank_name"].strip()
+            attrs["account_number"] = attrs["account_number"].strip()
+            attrs["ifsc_code"] = attrs["ifsc_code"].strip().upper()
+
+        elif method == ProviderPayoutDestination.Method.UPI:
+            if not attrs.get("upi_id", "").strip():
+                raise serializers.ValidationError({
+                    "upi_id": "A UPI ID is required."
+                })
+
+            bank_fields = (
+                "account_holder_name",
+                "bank_name",
+                "account_number",
+                "ifsc_code",
+            )
+            if any(attrs.get(field) for field in bank_fields):
+                raise serializers.ValidationError({
+                    "method": "Do not provide bank details for UPI."
+                })
+
+            attrs["upi_id"] = attrs["upi_id"].strip()
+
+        return attrs
+
+
+
+class ProviderPayoutDestinationSerializer(serializers.ModelSerializer):
+    """Provider-facing serializer. Never exposes unmasked payout details."""
+
+    masked_account_number = serializers.SerializerMethodField()
+    masked_upi_id = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProviderPayoutDestination
+        fields = [
+            "id",
+            "method",
+            "status",
+            "account_holder_name",
+            "bank_name",
+            "masked_account_number",
+            "ifsc_code",
+            "masked_upi_id",
+            "rejection_reason",
+            "submitted_at",
+            "reviewed_at",
+        ]
+        read_only_fields = fields
+
+    def get_masked_account_number(self, obj):
+        account_number = obj.get_account_number()
+        if not account_number:
+            return ""
+        return f"••••{account_number[-4:]}"
+
+    def get_masked_upi_id(self, obj):
+        upi_id = obj.get_upi_id()
+        if not upi_id:
+            return ""
+
+        if "@" not in upi_id:
+            return "***"
+
+        username, handle = upi_id.split("@", 1)
+
+        if not username:
+            return f"***@{handle}"
+
+        return f"{username[0]}***@{handle}"
+
+
+class AdminPayoutDestinationListSerializer(
+    ProviderPayoutDestinationSerializer
+):
+    """Admin list serializer. Payout details remain masked."""
+
+    provider_id = serializers.IntegerField(read_only=True)
+    provider_name = serializers.CharField(
+        source="provider.user.full_name",
+        read_only=True,
+    )
+
+    class Meta(ProviderPayoutDestinationSerializer.Meta):
+        fields = ProviderPayoutDestinationSerializer.Meta.fields + [
+            "provider_id",
+            "provider_name",
+        ]
+
+
+class AdminPayoutDestinationDetailSerializer(
+    AdminPayoutDestinationListSerializer
+):
+    """Admin detail serializer. Full payout details are admin-only."""
+
+    account_number = serializers.SerializerMethodField()
+    upi_id = serializers.SerializerMethodField()
+    reviewed_by_name = serializers.CharField(
+        source="reviewed_by.full_name",
+        read_only=True,
+        allow_null=True,
+    )
+
+    class Meta(AdminPayoutDestinationListSerializer.Meta):
+        fields = AdminPayoutDestinationListSerializer.Meta.fields + [
+            "account_number",
+            "upi_id",
+            "reviewed_by_name",
+        ]
+
+    def get_account_number(self, obj):
+        return obj.get_account_number()
+
+    def get_upi_id(self, obj):
+        return obj.get_upi_id()
+
+
+class PayoutDestinationReviewSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(
+        choices=[
+            ("approved", "Approve"),
+            ("rejected", "Reject"),
+        ]
+    )
+    reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=1000,
+        default="",
+    )
+
+    def validate(self, attrs):
+        if (
+            attrs["decision"] == "rejected"
+            and not attrs.get("reason", "").strip()
+        ):
+            raise serializers.ValidationError({
+                "reason": "A rejection reason is required."
+            })
+
+        attrs["reason"] = attrs.get("reason", "").strip()
+        return attrs
 
 class AdminProviderDocumentSerializer(ProviderDocumentSerializer):
     file_route = "admin-provider-document-file"
@@ -169,14 +367,13 @@ class AdminProviderListSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(source="user.full_name", read_only=True)
     phone = serializers.CharField(source="user.phone", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
-    is_phone_verified = serializers.BooleanField(source="user.is_phone_verified", read_only=True)
     documents_count = serializers.IntegerField(read_only=True)
     pending_documents_count = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = ProviderProfile
         fields = [
-            "id", "full_name", "phone", "email", "is_phone_verified", "business_name",
+            "id", "full_name", "phone", "email", "business_name",
             "approval_status", "applied_at", "documents_count", "pending_documents_count",
         ]
         read_only_fields = fields

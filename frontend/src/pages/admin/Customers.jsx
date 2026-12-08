@@ -1,3 +1,4 @@
+
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { listAdminCustomers } from "../../api/admin";
@@ -88,6 +89,7 @@ export default function AdminCustomers() {
             placeholder="Enter customer name, phone or email"
           />
         </label>
+
         <Button type="submit" size="small">
           Search
         </Button>
@@ -114,12 +116,13 @@ export default function AdminCustomers() {
                 <th>Phone</th>
                 <th>Email</th>
                 <th>Bookings</th>
-                <th>Verification</th>
+                <th>Email verification</th>
                 <th>Status</th>
                 <th>Joined</th>
                 <th>Action</th>
               </tr>
             </thead>
+
             <tbody>
               {list.data.results.map((customer) => (
                 <tr key={customer.id}>
@@ -132,14 +135,7 @@ export default function AdminCustomers() {
                     </div>
                   </td>
 
-                  <td>
-                    {customer.phone || "—"}
-                    {!customer.is_phone_verified && (
-                      <small className="muted" style={{ display: "block" }}>
-                        Not verified
-                      </small>
-                    )}
-                  </td>
+                  <td>{customer.phone || "—"}</td>
 
                   <td>
                     {customer.email || "—"}
@@ -153,14 +149,9 @@ export default function AdminCustomers() {
                   <td>{customer.booking_count}</td>
 
                   <td>
-                    <div>
-                      <small>
-                        Phone: {customer.is_phone_verified ? "Verified" : "Pending"}
-                      </small>
-                      <small style={{ display: "block" }}>
-                        Email: {customer.is_email_verified ? "Verified" : "Pending"}
-                      </small>
-                    </div>
+                    <small>
+                      {customer.is_email_verified ? "Verified" : "Pending"}
+                    </small>
                   </td>
 
                   <td>

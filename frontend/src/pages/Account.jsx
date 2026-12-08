@@ -1,6 +1,7 @@
 import { getProfile } from "../api/auth";
 import PersonalDetailsForm from "../components/portal/PersonalDetailsForm";
 import AddressBook from "../components/portal/AddressBook";
+import ChangePasswordForm from "../components/portal/ChangePasswordForm";
 import ErrorMessage from "../components/ErrorMessage";
 import Spinner from "../components/Spinner";
 import { useLoad } from "../hooks";
@@ -37,6 +38,7 @@ export default function Account() {
       <div className="profile-page__card">
         <PersonalDetailsForm profile={profile.data} />
         <AddressBook />
+        <ChangePasswordForm />
       </div>
     </main>
   );

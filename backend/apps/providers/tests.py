@@ -12,6 +12,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.locations.models import Area, City
 from apps.services.models import Category, Service
+from cryptography.fernet import Fernet
 
 from .factories import make_provider
 from .models import (
@@ -20,11 +21,13 @@ from .models import (
     ProviderProfile,
     ProviderService,
     ProviderStatusHistory,
+    ProviderPayoutDestination,
 )
 
 User = get_user_model()
 PW = "Str0ng-Passw0rd!"
 Status = ProviderProfile.ApprovalStatus
+TEST_PAYOUT_ENCRYPTION_KEY = Fernet.generate_key().decode("ascii")
 
 _PRIVATE_ROOT = tempfile.mkdtemp(prefix="joli-private-")
 
@@ -225,16 +228,22 @@ class SubmissionTests(ProviderTestCase):
     def submit(self):
         return self.client.post(reverse("provider-submit"))
 
-    def test_blockers_are_listed_and_block_submission(self):
+
+    def test_unverified_phone_does_not_block_submission_but_id_proof_is_required(self):
         self.provider_user.is_phone_verified = False
         self.provider_user.save()
+
         profile = self.client.get(reverse("provider-profile")).data
         self.assertFalse(profile["can_submit"])
-        self.assertEqual(profile["submission_blockers"], ["Verify your phone number.", "Upload an ID proof."])
+        self.assertEqual(
+            profile["submission_blockers"],
+            ["Upload an ID proof."],
+        )
 
         res = self.submit()
         self.assertEqual(res.status_code, 400)
-        self.assertEqual(len(res.data["detail"]), 2)
+        self.assertEqual(res.data["detail"], ["Upload an ID proof."])
+
         self.profile.refresh_from_db()
         self.assertEqual(self.profile.approval_status, "pending")
 
@@ -250,6 +259,8 @@ class SubmissionTests(ProviderTestCase):
         self.assertEqual(self.submit().status_code, 400)
 
     def test_successful_submission_moves_to_under_review_and_is_logged(self):
+        self.provider_user.is_phone_verified = False
+        self.provider_user.save()
         self.upload()
         res = self.submit()
         self.assertEqual(res.status_code, 200)
@@ -523,3 +534,404 @@ class AdminReviewTests(ProviderTestCase):
         self.approve_document()
         ProviderDocument.objects.filter(pk=self.doc_id).update(expires_at=timezone.localdate() - timedelta(days=1))
         self.assertEqual(self.act("admin-provider-approve").status_code, 400)
+
+@override_settings(PAYOUT_ENCRYPTION_KEY=TEST_PAYOUT_ENCRYPTION_KEY)
+class ProviderPayoutDestinationTests(ProviderTestCase):
+    BANK_DATA = {
+        "method": "bank_transfer",
+        "account_holder_name": "Test Provider",
+        "bank_name": "Test Bank",
+        "account_number": "123456789012",
+        "ifsc_code": "ABCD0123456",
+    }
+
+    UPI_DATA = {
+        "method": "upi",
+        "upi_id": "testprovider@okaxis",
+    }
+
+    def submit(self, data=None):
+        return self.client.post(
+            reverse("provider-payout-destination-list"),
+            data or self.BANK_DATA,
+            format="json",
+        )
+
+    def review(self, destination_id, decision, reason=""):
+        self.as_user(self.admin)
+        return self.client.post(
+            reverse(
+                "admin-payout-destination-review",
+                args=[destination_id],
+            ),
+            {"decision": decision, "reason": reason},
+            format="json",
+        )
+
+    def test_provider_can_submit_encrypted_bank_details(self):
+        self.as_user(self.provider_user)
+
+        response = self.submit()
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["method"], "bank_transfer")
+        self.assertEqual(response.data["status"], "pending")
+        self.assertEqual(
+            response.data["masked_account_number"],
+            "••••9012",
+        )
+        self.assertNotIn("account_number", response.data)
+        self.assertNotIn("upi_id", response.data)
+
+        destination = ProviderPayoutDestination.objects.get(
+            pk=response.data["id"]
+        )
+        self.assertNotEqual(
+            destination.account_number_encrypted,
+            self.BANK_DATA["account_number"],
+        )
+        self.assertNotIn(
+            self.BANK_DATA["account_number"],
+            destination.account_number_encrypted,
+        )
+        self.assertEqual(
+            destination.get_account_number(),
+            self.BANK_DATA["account_number"],
+        )
+        self.assertEqual(destination.ifsc_code, "ABCD0123456")
+
+    def test_provider_can_submit_encrypted_upi_details(self):
+        self.as_user(self.provider_user)
+
+        response = self.submit(self.UPI_DATA)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["method"], "upi")
+        self.assertEqual(response.data["status"], "pending")
+        self.assertEqual(
+            response.data["masked_upi_id"],
+            "t***@okaxis",
+        )
+        self.assertNotIn("upi_id", response.data)
+
+        destination = ProviderPayoutDestination.objects.get(
+            pk=response.data["id"]
+        )
+        self.assertNotIn(
+            self.UPI_DATA["upi_id"],
+            destination.upi_id_encrypted,
+        )
+        self.assertEqual(
+            destination.get_upi_id(),
+            self.UPI_DATA["upi_id"],
+        )
+
+    def test_provider_list_only_returns_own_masked_destinations(self):
+        self.as_user(self.provider_user)
+        own = self.submit()
+        self.assertEqual(own.status_code, 201)
+
+        other_profile = make_provider(
+            "+919200000099",
+            status=Status.PENDING,
+        )
+        other = ProviderPayoutDestination(
+            provider=other_profile,
+            method=ProviderPayoutDestination.Method.BANK_TRANSFER,
+        )
+        other.set_account_number("999988887777")
+        other.save()
+
+        response = self.client.get(
+            reverse("provider-payout-destination-list")
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["id"], own.data["id"])
+        self.assertEqual(
+            response.data[0]["masked_account_number"],
+            "••••9012",
+        )
+        self.assertNotIn("account_number", response.data[0])
+
+    def test_customer_cannot_submit_or_read_provider_destinations(self):
+        url = reverse("provider-payout-destination-list")
+
+        self.as_user(self.customer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                url,
+                self.BANK_DATA,
+                format="json",
+            ).status_code,
+            403,
+        )
+
+    def test_unauthenticated_user_cannot_access_destinations(self):
+        url = reverse("provider-payout-destination-list")
+        client = APIClient()
+
+        self.assertEqual(client.get(url).status_code, 401)
+        self.assertEqual(
+            client.post(
+                url,
+                self.BANK_DATA,
+                format="json",
+            ).status_code,
+            401,
+        )
+
+    def test_duplicate_pending_destination_is_rejected(self):
+        self.as_user(self.provider_user)
+
+        first = self.submit()
+        self.assertEqual(first.status_code, 201)
+
+        second = self.submit()
+        self.assertEqual(second.status_code, 400)
+
+        self.assertEqual(
+            ProviderPayoutDestination.objects.filter(
+                provider=self.profile,
+                method=ProviderPayoutDestination.Method.BANK_TRANSFER,
+                status=ProviderPayoutDestination.Status.PENDING,
+            ).count(),
+            1,
+        )
+
+    def test_invalid_bank_details_are_rejected(self):
+        self.as_user(self.provider_user)
+
+        invalid_payloads = [
+            {
+                **self.BANK_DATA,
+                "account_number": "1234567",
+            },
+            {
+                **self.BANK_DATA,
+                "account_number": "1234567890123456789",
+            },
+            {
+                **self.BANK_DATA,
+                "ifsc_code": "INVALID",
+            },
+            {
+                **self.BANK_DATA,
+                "upi_id": "test@okaxis",
+            },
+        ]
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.submit(payload)
+                self.assertEqual(response.status_code, 400)
+
+        self.assertFalse(
+            ProviderPayoutDestination.objects.filter(
+                provider=self.profile
+            ).exists()
+        )
+
+    def test_invalid_upi_details_are_rejected(self):
+        self.as_user(self.provider_user)
+
+        invalid_payloads = [
+            {"method": "upi"},
+            {"method": "upi", "upi_id": "invalid-upi"},
+            {
+                **self.UPI_DATA,
+                "bank_name": "Test Bank",
+            },
+            {
+                **self.UPI_DATA,
+                "account_number": "123456789012",
+            },
+        ]
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.submit(payload)
+                self.assertEqual(response.status_code, 400)
+
+    def test_admin_list_masks_sensitive_values(self):
+        self.as_user(self.provider_user)
+        submitted = self.submit()
+        self.assertEqual(submitted.status_code, 201)
+
+        self.as_user(self.admin)
+        response = self.client.get(
+            reverse("admin-payout-destination-list")
+        )
+
+        self.assertEqual(response.status_code, 200)
+        item = response.data["results"][0]
+
+        self.assertEqual(
+            item["masked_account_number"],
+            "••••9012",
+        )
+        self.assertNotIn("account_number", item)
+        self.assertNotIn("upi_id", item)
+
+    def test_only_admin_can_view_full_destination_details(self):
+        self.as_user(self.provider_user)
+        submitted = self.submit()
+        destination_id = submitted.data["id"]
+
+        detail_url = reverse(
+            "admin-payout-destination-detail",
+            args=[destination_id],
+        )
+
+        self.assertEqual(
+            self.client.get(detail_url).status_code,
+            403,
+        )
+
+        self.as_user(self.customer)
+        self.assertEqual(
+            self.client.get(detail_url).status_code,
+            403,
+        )
+
+        self.as_user(self.admin)
+        response = self.client.get(detail_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["account_number"],
+            self.BANK_DATA["account_number"],
+        )
+        self.assertEqual(response.data["provider_id"], self.profile.pk)
+        self.assertEqual(
+            response["Cache-Control"],
+            "private, no-store",
+        )
+
+    def test_admin_can_approve_destination(self):
+        self.as_user(self.provider_user)
+        submitted = self.submit()
+        destination_id = submitted.data["id"]
+
+        response = self.review(destination_id, "approved")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "approved")
+
+        destination = ProviderPayoutDestination.objects.get(
+            pk=destination_id
+        )
+        self.assertEqual(
+            destination.status,
+            ProviderPayoutDestination.Status.APPROVED,
+        )
+        self.assertEqual(destination.reviewed_by, self.admin)
+        self.assertIsNotNone(destination.reviewed_at)
+
+    def test_admin_rejection_requires_a_reason(self):
+        self.as_user(self.provider_user)
+        submitted = self.submit()
+        destination_id = submitted.data["id"]
+
+        response = self.review(destination_id, "rejected")
+        self.assertEqual(response.status_code, 400)
+
+        response = self.review(
+            destination_id,
+            "rejected",
+            "Account details could not be verified.",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "rejected")
+        self.assertEqual(
+            response.data["rejection_reason"],
+            "Account details could not be verified.",
+        )
+
+    def test_approving_replacement_supersedes_previous_destination(self):
+        self.as_user(self.provider_user)
+        first = self.submit()
+        self.assertEqual(first.status_code, 201)
+
+        first_approval = self.review(first.data["id"], "approved")
+        self.assertEqual(first_approval.status_code, 200)
+
+        self.as_user(self.provider_user)
+        replacement_data = {
+            **self.BANK_DATA,
+            "account_number": "987654321098",
+        }
+        second = self.submit(replacement_data)
+        self.assertEqual(second.status_code, 201)
+
+        second_approval = self.review(second.data["id"], "approved")
+        self.assertEqual(second_approval.status_code, 200)
+
+        first_destination = ProviderPayoutDestination.objects.get(
+            pk=first.data["id"]
+        )
+        second_destination = ProviderPayoutDestination.objects.get(
+            pk=second.data["id"]
+        )
+
+        self.assertEqual(
+            first_destination.status,
+            ProviderPayoutDestination.Status.SUPERSEDED,
+        )
+        self.assertEqual(
+            second_destination.status,
+            ProviderPayoutDestination.Status.APPROVED,
+        )
+
+        # Historical details remain intact.
+        self.assertEqual(
+            first_destination.get_account_number(),
+            self.BANK_DATA["account_number"],
+        )
+        self.assertEqual(
+            second_destination.get_account_number(),
+            replacement_data["account_number"],
+        )
+
+    def test_non_pending_destination_cannot_be_reviewed_again(self):
+        self.as_user(self.provider_user)
+        submitted = self.submit()
+        destination_id = submitted.data["id"]
+
+        self.assertEqual(
+            self.review(destination_id, "approved").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.review(destination_id, "rejected", "Changed mind").status_code,
+            400,
+        )
+
+    def test_admin_list_can_filter_by_status_and_method(self):
+        self.as_user(self.provider_user)
+        self.submit()
+
+        self.as_user(self.admin)
+
+        response = self.client.get(
+            reverse("admin-payout-destination-list"),
+            {"status": "pending", "method": "bank_transfer"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+
+        invalid_status = self.client.get(
+            reverse("admin-payout-destination-list"),
+            {"status": "unknown"},
+        )
+        self.assertEqual(invalid_status.status_code, 400)
+
+        invalid_method = self.client.get(
+            reverse("admin-payout-destination-list"),
+            {"method": "cash"},
+        )
+        self.assertEqual(invalid_method.status_code, 400)

@@ -59,7 +59,15 @@ class ProviderPayoutCreateSerializer(serializers.Serializer):
         allow_blank=True,
         default="",
     )
-
+    def validate_method(self, value):
+        if value not in (
+            ProviderPayout.Method.BANK_TRANSFER,
+            ProviderPayout.Method.UPI,
+        ):
+            raise serializers.ValidationError(
+                "Only bank transfer and UPI payouts are supported."
+            )
+        return value
 
 class ProviderPayoutItemSerializer(serializers.ModelSerializer):
     earning_id = serializers.IntegerField(
@@ -161,6 +169,10 @@ class ProviderPayoutSerializer(serializers.ModelSerializer):
         many=True,
         read_only=True,
     )
+    destination_id = serializers.IntegerField(
+    read_only=True,
+    allow_null=True,
+    )
 
     class Meta:
         model = ProviderPayout
@@ -168,6 +180,7 @@ class ProviderPayoutSerializer(serializers.ModelSerializer):
             "id",
             "reference",
             "provider_id",
+            "destination_id",
             "provider_approval_status",
             "amount",
             "currency",

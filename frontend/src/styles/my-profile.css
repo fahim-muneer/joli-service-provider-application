@@ -270,3 +270,62 @@
 .address-location-control .profile-field-help {
   margin-top: 6px;
 }
+
+
+/* Email OTP password change */
+.change-password-section {
+  display: grid;
+  gap: 1rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid #e2e8f0;
+}
+
+.change-password-section__heading h2 {
+  margin: 0;
+  color: #1e293b;
+  font-size: 18px;
+}
+
+.change-password-section__heading p {
+  margin: 0.35rem 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.change-password-form {
+  display: grid;
+  gap: 1rem;
+  max-width: 520px;
+}
+
+.change-password-form label {
+  display: grid;
+  gap: 0.4rem;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.change-password-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 14px;
+}
+
+.change-password-form input:focus {
+  outline: 2px solid #64748b;
+  outline-offset: 1px;
+}
+
+.change-password-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}

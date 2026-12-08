@@ -57,7 +57,6 @@ function ProviderCard({
   offer,
   service,
   canBook,
-  isPhoneVerified,
   here,
   onBook,
 }) {
@@ -106,23 +105,14 @@ function ProviderCard({
         </Link>
       )}
 
-      {canBook === "customer" &&
-        (isPhoneVerified ? (
-          <Button
-            size="small"
-            onClick={() => onBook(offer)}
-          >
-            Book
-          </Button>
-        ) : (
-          <Link
-            className="btn btn--primary btn--small"
-            to="/verify-phone"
-            state={{ from: here.pathname + here.search }}
-          >
-            Verify phone
-          </Link>
-        ))}
+      {canBook === "customer" && (
+        <Button
+          size="small"
+          onClick={() => onBook(offer)}
+        >
+          Book
+        </Button>
+      )}
     </li>
   );
 }
@@ -526,7 +516,6 @@ export default function ServiceDetails() {
               offer={offer}
               service={s}
               canBook={canBook}
-              isPhoneVerified={user?.is_phone_verified}
               here={here}
               onBook={setBookingProvider}
             />

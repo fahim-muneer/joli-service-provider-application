@@ -5,6 +5,7 @@ import { getProfile } from "../../api/auth";
 import Button from "../../components/Button";
 import AccountCard from "../../components/portal/AccountCard";
 import PersonalDetailsForm from "../../components/portal/PersonalDetailsForm";
+import ChangePasswordForm from "../../components/portal/ChangePasswordForm";
 import ErrorMessage from "../../components/ErrorMessage";
 import Spinner from "../../components/Spinner";
 import { useLoad } from "../../hooks";
@@ -102,6 +103,8 @@ export default function Profile() {
   return (
     <AccountCard>
       <PersonalDetailsForm profile={personal.data} />
+
+      <ChangePasswordForm />
 
       <section className="provider-profile-section">
         <div className="provider-profile-section__heading">

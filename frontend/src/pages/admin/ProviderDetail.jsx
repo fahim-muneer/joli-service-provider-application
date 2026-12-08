@@ -115,7 +115,8 @@ export default function ProviderDetail() {
           <div className="panel">
             <h2>Personal &amp; service information</h2>
             <dl className="facts">
-              <div><dt>Mobile number</dt><dd>{p.phone} {p.is_phone_verified ? "" : "(not verified)"}</dd></div>
+              <div><dt>Mobile number</dt><dd>{p.phone || "—"}</dd></div>
+
               <div><dt>Primary area</dt><dd>{p.areas[0] ? `${p.areas[0].name}, ${p.areas[0].city_name}` : "—"}</dd></div>
               <div><dt>Email</dt><dd>{p.email || "—"}</dd></div>
               <div><dt>Experience</dt><dd>{p.experience_years ? `${p.experience_years} years` : "—"}</dd></div>
@@ -151,7 +152,7 @@ export default function ProviderDetail() {
           <div className="panel decision">
             <h2>Ready for your decision</h2>
             <ul className="timeline" style={{ listStyle: "none" }}>
-              <Check ok={p.is_phone_verified}>Phone number verified</Check>
+
               <Check ok={p.documents.length > 0 && approvedDocs === p.documents.length}>{approvedDocs}/{p.documents.length} documents verified</Check>
               <Check ok={p.areas.length > 0}>Service area available</Check>
               <Check ok={p.services.length > 0}>Services listed</Check>

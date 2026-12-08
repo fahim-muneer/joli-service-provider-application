@@ -198,10 +198,7 @@ export default function AdminCustomerDetail() {
                 <dd>{c.phone || "—"}</dd>
               </div>
 
-              <div>
-                <dt>Phone verification</dt>
-                <dd>{c.is_phone_verified ? "Verified" : "Not verified"}</dd>
-              </div>
+
 
               <div>
                 <dt>Email address</dt>

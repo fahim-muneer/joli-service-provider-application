@@ -5,6 +5,7 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from rest_framework.exceptions import ValidationError
+from apps.payments.models import Refund
 
 from apps.commissions.models import (
     ProviderBalanceTransaction,
@@ -13,8 +14,10 @@ from apps.commissions.models import (
     ProviderPayoutItem,
     ProviderPayoutRecoveryItem,
 )
-from apps.payments.models import Refund
-from apps.providers.models import ProviderProfile
+from apps.providers.models import (
+    ProviderPayoutDestination,
+    ProviderProfile,
+)
 
 
 ZERO = Decimal("0.00")
@@ -307,12 +310,13 @@ def create_provider_payout_draft(
         })
 
     valid_methods = {
-        choice[0] for choice in ProviderPayout.Method.choices
+        ProviderPayout.Method.BANK_TRANSFER,
+        ProviderPayout.Method.UPI,
     }
 
     if method not in valid_methods:
         raise ValidationError({
-            "method": "Select a valid payout method."
+            "method": "Only bank transfer and UPI payouts are supported."
         })
 
     if transaction_note is None:
@@ -360,6 +364,27 @@ def create_provider_payout_draft(
             "provider_id": "Only approved providers can receive payouts."
         })
 
+
+    # Lock and select the provider's approved destination.
+    # Provider is already locked above, preserving payout lock order.
+    destination = (
+        ProviderPayoutDestination.objects
+        .select_for_update()
+        .filter(
+            provider=provider,
+            method=method,
+            status=ProviderPayoutDestination.Status.APPROVED,
+        )
+        .first()
+    )
+
+    if destination is None:
+        raise ValidationError({
+            "method": (
+                "The provider does not have an approved "
+                "payout destination for this method."
+            )
+        })
     earning_ids = sorted({
         item["earning_id"]
         for item in earning_allocations
@@ -576,6 +601,7 @@ def create_provider_payout_draft(
 
     payout = ProviderPayout.objects.create(
         provider=provider,
+        destination=destination,
         amount=actual_transfer,
         currency=currency,
         method=method,

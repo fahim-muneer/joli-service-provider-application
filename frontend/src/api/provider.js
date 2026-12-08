@@ -30,3 +30,9 @@ export const replaceMyAreas = (areas) => data(api.put("/providers/me/areas/", { 
 export const listSchedule = (params) => data(api.get("/providers/me/schedule/", { params }));
 export const addSchedule = (body) => data(api.post("/providers/me/schedule/", body));
 export const deleteSchedule = (id) => api.delete(`/providers/me/schedule/${id}/`);
+
+export const listMyPayoutDestinations = () =>
+  data(api.get("/providers/me/payout-destinations/"));
+
+export const submitMyPayoutDestination = (payload) =>
+  data(api.post("/providers/me/payout-destinations/", payload));

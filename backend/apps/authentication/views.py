@@ -11,20 +11,50 @@ from django.contrib.auth import get_user_model
 
 from . import services
 from .serializers import (
+    AccountChangeOTPConfirmSerializer,
+    ChangeEmailRequestSerializer,
+    ChangePhoneRequestSerializer,
     ChangePasswordSerializer,
+    EmailVerificationConfirmSerializer,
     LoginSerializer,
     LogoutSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
-    PhoneVerificationConfirmSerializer,
     ProfileUpdateSerializer,
     ProfileSerializer,
     ProviderRegistrationSerializer,
+    RegistrationEmailOTPRequestSerializer,
     RegistrationSerializer,
 )
 
 User = get_user_model()
 
+class RegistrationEmailOTPThrottle(AnonRateThrottle):
+    rate = "5/hour"
+
+
+class RegistrationEmailOTPRequestView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [RegistrationEmailOTPThrottle]
+
+    def post(self, request):
+        serializer = RegistrationEmailOTPRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.request_registration_email_otp(
+            email=serializer.validated_data["email"],
+        )
+
+        return Response(
+            {
+                "detail": (
+                    "If the address can be used for registration, "
+                    "a verification code has been sent."
+                )
+            },
+            status=status.HTTP_200_OK,
+        )
 
 class _BaseRegistrationView(generics.CreateAPIView):
     permission_classes = [AllowAny]
@@ -98,10 +128,17 @@ class PasswordResetRequestView(APIView):
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        services.request_password_reset(phone=serializer.validated_data["phone"])
-        # Same answer whether or not the number is registered.
+        services.request_password_reset(
+            email=serializer.validated_data["email"],
+        )
+        # Same answer whether or not the email belongs to an account.
         return Response(
-            {"detail": "If an account exists for this number, a verification code has been sent."}
+            {
+                "detail": (
+                    "If an eligible account exists for this email address, "
+                    "a verification code has been sent."
+                )
+            }
         )
 
 
@@ -114,59 +151,77 @@ class PasswordResetConfirmView(APIView):
         serializer = PasswordResetConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         services.confirm_password_reset(
-            phone=serializer.validated_data["phone"],
+            email=serializer.validated_data["email"],
             otp=serializer.validated_data["otp"],
             new_password=serializer.validated_data["new_password"],
         )
         return Response({"detail": "Password reset successful. Please log in."})
 
 
-class PhoneVerificationSendThrottle(UserRateThrottle):
-    scope = "phone_verification_send"
-    rate = "5/hour"  # per user
+class EmailVerificationRequestThrottle(UserRateThrottle):
+    rate = "3/hour"
 
 
-class PhoneVerificationConfirmThrottle(UserRateThrottle):
-    scope = "phone_verification_confirm"
-    rate = "20/hour"  # per user; per-code attempts are limited separately
+class EmailVerificationConfirmThrottle(UserRateThrottle):
+    rate = "10/hour"
 
 
-class PhoneVerificationSendView(APIView):
-    """(Re)send the verification code. A first code is already sent at sign-up."""
-
+class EmailVerificationRequestView(APIView):
     permission_classes = [IsAuthenticated]
-    throttle_classes = [PhoneVerificationSendThrottle]
+    throttle_classes = [EmailVerificationRequestThrottle]
 
     def post(self, request):
-        services.send_phone_verification(user=request.user)
-        return Response({"detail": "Verification code sent."})
+        services.request_email_verification_otp(user=request.user)
+        return Response({
+            "detail": "A verification code has been sent to your email address."
+        })
 
 
-class PhoneVerificationConfirmView(APIView):
+class EmailVerificationConfirmView(APIView):
     permission_classes = [IsAuthenticated]
-    throttle_classes = [PhoneVerificationConfirmThrottle]
+    throttle_classes = [EmailVerificationConfirmThrottle]
 
     def post(self, request):
-        serializer = PhoneVerificationConfirmSerializer(data=request.data)
+        serializer = EmailVerificationConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = services.confirm_phone_verification(
-            user=request.user, otp=serializer.validated_data["otp"]
+
+        user = services.confirm_email_verification(
+            user=request.user,
+            otp=serializer.validated_data["otp"],
         )
-        return Response(
-            {"detail": "Phone number verified.", "user": ProfileSerializer(user).data}
-        )
+
+        return Response({
+            "detail": "Email address verified.",
+            "user": ProfileSerializer(user).data,
+        })
+
+
+
+class ChangePasswordOTPThrottle(UserRateThrottle):
+    scope = "change_password_otp"
+    rate = "3/hour"
+
+
+class ChangePasswordOTPRequestView(APIView):
+    """Request a change-password code at the logged-in user's verified email."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ChangePasswordOTPThrottle]
+
+    def post(self, request):
+        services.request_change_password_otp(user=request.user)
+        return Response({
+            "detail": "If your account has a verified email, a code has been sent."
+        })
 
 
 class ChangePasswordThrottle(UserRateThrottle):
     scope = "change_password"
-    rate = "10/hour"  # per user; stops password guessing with a stolen access token
+    rate = "10/hour"
 
 
 class ChangePasswordView(APIView):
-    """Change the password of the logged-in user.
-
-    All of the user's sessions are ended, and a NEW token pair is returned so the
-    current device stays signed in. The frontend must replace its stored tokens."""
+    """Confirm email OTP, change password, and issue a fresh token pair."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [ChangePasswordThrottle]
@@ -176,10 +231,10 @@ class ChangePasswordView(APIView):
         serializer.is_valid(raise_exception=True)
         services.change_password(
             user=request.user,
-            old_password=serializer.validated_data["old_password"],
+            otp=serializer.validated_data["otp"],
             new_password=serializer.validated_data["new_password"],
         )
-        refresh = LoginSerializer.get_token(request.user)  # issued AFTER the revoke
+        refresh = LoginSerializer.get_token(request.user)
         return Response(
             {
                 "detail": "Password changed.",
@@ -187,6 +242,125 @@ class ChangePasswordView(APIView):
                 "refresh": str(refresh),
             }
         )
+
+
+class AccountChangeRequestThrottle(UserRateThrottle):
+    scope = "account_change_request"
+    rate = "3/hour"
+
+
+class AccountChangeConfirmThrottle(UserRateThrottle):
+    scope = "account_change_confirm"
+    rate = "10/hour"
+
+
+class ChangePhoneRequestView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AccountChangeRequestThrottle]
+
+    def post(self, request):
+        serializer = ChangePhoneRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.request_phone_change_otp(
+            user=request.user,
+            new_phone=serializer.validated_data["new_phone"],
+        )
+        return Response({
+            "detail": "A verification code has been sent to your verified email."
+        })
+
+
+class ChangePhoneConfirmView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AccountChangeConfirmThrottle]
+
+    def post(self, request):
+        serializer = AccountChangeOTPConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = services.confirm_phone_change(
+            user=request.user,
+            otp=serializer.validated_data["otp"],
+        )
+        return Response({
+            "detail": (
+                "Phone number updated."
+            ),
+            "user": ProfileSerializer(user).data,
+        })
+
+
+class ChangeEmailRequestView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AccountChangeRequestThrottle]
+
+    def post(self, request):
+        serializer = ChangeEmailRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.request_email_change_otp(
+            user=request.user,
+            new_email=serializer.validated_data["new_email"],
+        )
+        return Response({
+            "detail": "A verification code has been sent to your current verified email."
+        })
+
+
+class ChangeEmailConfirmCurrentView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AccountChangeConfirmThrottle]
+
+    def post(self, request):
+        serializer = AccountChangeOTPConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        services.confirm_current_email_change(
+            user=request.user,
+            otp=serializer.validated_data["otp"],
+        )
+        return Response({
+            "detail": (
+                "Current email verified. A verification code has been "
+                "sent to the new email address."
+            )
+        })
+
+
+class ChangeEmailConfirmNewView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AccountChangeConfirmThrottle]
+
+    def post(self, request):
+        serializer = AccountChangeOTPConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = services.confirm_new_email_change(
+            user=request.user,
+            otp=serializer.validated_data["otp"],
+        )
+        return Response({
+            "detail": "Email address updated and verified.",
+            "user": ProfileSerializer(user).data,
+        })
+
+
+class ChangeEmailResendNewOTPView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AccountChangeRequestThrottle]
+
+    def post(self, request):
+        if request.data:
+            return Response(
+                {"detail": "This endpoint does not accept a request body."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        services.resend_new_email_change_otp(user=request.user)
+        return Response({
+            "detail": "A new verification code has been sent to the pending email address."
+        })
 
 
 class ProfileView(generics.RetrieveAPIView):
