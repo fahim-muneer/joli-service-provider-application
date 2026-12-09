@@ -550,6 +550,10 @@ def request_registration_email_otp(*, email: str) -> None:
             purpose="registration",
         )
     except Exception:
+        logger.exception(
+            "Registration OTP email delivery failed."
+        )
+
         challenge.delete()
         raise EmailDeliveryError() from None
 
