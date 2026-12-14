@@ -32,6 +32,7 @@ urlpatterns = [
     path("api/v1/commissions/", include("apps.commissions.urls")),
     path("api/v1/users/", include("apps.users.urls")),
     path("api/v1/reviews/", include("apps.reviews.urls")),
+    path("api/v1/ai/", include("apps.ai_assistant.urls")),
 ]
 
 urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

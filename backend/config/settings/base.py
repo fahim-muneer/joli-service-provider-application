@@ -82,6 +82,7 @@ INSTALLED_APPS = [
     "apps.notifications.apps.NotificationsConfig",
     "apps.authentication.apps.AuthenticationConfig",
     "apps.reviews.apps.ReviewsConfig",
+    "apps.ai_assistant.apps.AiAssistantConfig",
 ]
 
 MIDDLEWARE = [
@@ -113,6 +114,16 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'config.wsgi.application'
+
+# AI provider configuration (OpenAI-compatible API)
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-5.5")
+OPENAI_BASE_URL = os.getenv(
+    "OPENAI_BASE_URL",
+    "https://" + "api.openai.com" + "/v1",
+)
+OPENAI_TIMEOUT_SECONDS = 25.0
+OPENAI_MAX_OUTPUT_TOKENS = 500
 
 
 # Database
