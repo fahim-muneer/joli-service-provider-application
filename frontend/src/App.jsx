@@ -14,6 +14,7 @@ import ServiceDetails from "./pages/ServiceDetails";
 import Services from "./pages/Services";
 const VerifyPhone = lazy(() => import("./pages/VerifyPhone"));
 const Bookings = lazy(() => import("./pages/Bookings"));
+const AiAssistant = lazy(() => import("./pages/AiAssistant"));
 const BookingDetail = lazy(() => import("./pages/BookingDetail"));
 const AdminCategories = lazy(() => import("./pages/admin/Categories"));
 const AdminDashboard = lazy(() => import("./pages/admin/Dashboard"));
@@ -78,6 +79,7 @@ export default function App() {
             element={<VerifyPhone role="customer" />}
           />
           <Route path="bookings" element={<Bookings />} />
+          <Route path="assistant" element={<AiAssistant />} />
           <Route path="bookings/:id" element={<BookingDetail />} />
           <Route path="account" element={<Account />} />
         </Route>

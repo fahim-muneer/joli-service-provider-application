@@ -53,6 +53,10 @@ export default function Header() {
                 <NavLink to="/bookings" onClick={close}>My Bookings</NavLink>
               )}
 
+              {user?.role === "customer" && (
+                <NavLink to="/assistant" onClick={close}>AI Assistant</NavLink>
+              )}
+
               <NavLink to="/services" onClick={close}>Services</NavLink>
 
               {user?.role !== "provider" && (
