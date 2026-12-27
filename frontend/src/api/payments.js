@@ -21,3 +21,8 @@ export const verifyRazorpayPayment = (paymentId, payload) =>
   api
     .post(`/payments/${paymentId}/verify/`, payload)
     .then((response) => response.data);
+
+export const downloadInvoicePdf = (invoiceId) =>
+  api.get(`/invoices/${invoiceId}/pdf/`, {
+    responseType: "blob",
+  });
