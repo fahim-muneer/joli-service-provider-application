@@ -23,3 +23,5 @@ requests==2.34.2
 cryptography==51.0.1
 gunicorn==27.0.1
 openai==3.66.0
+
+reportlab==5.1.3
