@@ -205,3 +205,56 @@ class CustomerInvoiceAPITests(BookingTestCase):
             response.data["items"][0]["total_amount"],
             "500.00",
         )
+    def test_customer_can_download_their_issued_invoice_pdf(self):
+        booking = self.create_booking()
+        invoice = self.create_invoice(booking)
+
+        response = self.client.get(
+            reverse("customer-invoice-pdf", args=[invoice.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn(".pdf", response["Content-Disposition"])
+
+        content = b"".join(response.streaming_content)
+        self.assertTrue(content.startswith(b"%PDF-"))
+
+    def test_customer_cannot_download_another_customers_invoice(self):
+        booking = self.create_booking()
+        invoice = self.create_invoice(booking)
+
+        another_customer = make_user(
+            self.customer.Role.CUSTOMER,
+            "+919820000078",
+        )
+        self.as_user(another_customer)
+
+        response = self.client.get(
+            reverse("customer-invoice-pdf", args=[invoice.pk])
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_customer_cannot_download_draft_invoice(self):
+        booking = self.create_booking()
+        invoice = self.create_invoice(booking)
+        invoice.status = Invoice.Status.DRAFT
+        invoice.save(update_fields=["status"])
+
+        response = self.client.get(
+            reverse("customer-invoice-pdf", args=[invoice.pk])
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_unauthenticated_user_cannot_download_invoice_pdf(self):
+        booking = self.create_booking()
+        invoice = self.create_invoice(booking)
+
+        anonymous_client = APIClient()
+        response = anonymous_client.get(
+            reverse("customer-invoice-pdf", args=[invoice.pk])
+        )
+
+        self.assertEqual(response.status_code, 401)
