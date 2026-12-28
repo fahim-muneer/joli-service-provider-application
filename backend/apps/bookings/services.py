@@ -1334,6 +1334,7 @@ def create_invoice_and_provider_earning(
         currency=booking.currency,
         status=Invoice.Status.ISSUED,
         issued_at=at,
+        due_at=at + timedelta(days=30),
         notes=report.work_description,
     )
 
