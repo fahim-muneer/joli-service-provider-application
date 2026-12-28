@@ -1,3 +1,4 @@
+from apps.notifications.models import Notification
 from datetime import datetime, timedelta
 from decimal import Decimal
 
