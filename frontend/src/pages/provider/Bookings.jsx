@@ -312,7 +312,8 @@ const directionsUrl = hasCoordinates
 
       {booking.status === "in_progress" && (
         <div className="provider-booking__action">
-          {submittedReport ? (
+          {submittedReport &&
+          ["pending", "approved"].includes(submittedReport.status) ? (
             <>
               <h3>Completion report submitted</h3>
 
@@ -336,6 +337,15 @@ const directionsUrl = hasCoordinates
             </>
           ) : (
             <>
+              {submittedReport?.status === "rejected" && (
+                <p className="provider-booking__muted">
+                  Your previous report was rejected.
+                  {submittedReport.review_note
+                    ? ` Admin feedback: ${submittedReport.review_note}`
+                    : " Please review the details and submit a corrected report."}
+                </p>
+              )}
+
               <h3>Submit completion report</h3>
 
               <p>
@@ -768,7 +778,9 @@ export default function ProviderBookings() {
             completionForm={
               completionForms[booking.id] || emptyCompletionForm
             }
-            submittedReport={submittedReports[booking.id]}
+            submittedReport={
+              booking.completion_report ?? submittedReports[booking.id]
+            }
             cancelForm={
               cancelForms[booking.id] || {
                 reason_code: "",

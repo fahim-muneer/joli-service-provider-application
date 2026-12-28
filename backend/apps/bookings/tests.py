@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from apps.payments.models import PaymentPolicy
+from apps.notifications.models import Notification
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -103,6 +104,36 @@ class BookingTestCase(APITestCase):
 
 
 class CreateBookingTests(BookingTestCase):
+    def test_booking_creation_notifies_only_active_admins(self):
+        inactive_admin = make_user(
+            User.Role.ADMIN,
+            "+919820000098",
+        )
+        inactive_admin.is_active = False
+        inactive_admin.save(update_fields=["is_active"])
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.book()
+
+        self.assertEqual(response.status_code, 201, response.data)
+
+        notifications = Notification.objects.filter(
+            type=Notification.Type.ADMIN_BOOKING_CREATED,
+        )
+
+        self.assertEqual(notifications.count(), 1)
+        self.assertEqual(notifications.get().user, self.admin)
+        self.assertEqual(
+            notifications.get().booking_id,
+            response.data["id"],
+        )
+        self.assertFalse(
+            Notification.objects.filter(
+                user=inactive_admin,
+                type=Notification.Type.ADMIN_BOOKING_CREATED,
+            ).exists()
+        )
+
     def test_creating_a_booking_offers_it_to_matching_providers(self):
         res = self.book(item_count=2, notes="Please bring a ladder")
         self.assertEqual(res.status_code, 201, res.data)

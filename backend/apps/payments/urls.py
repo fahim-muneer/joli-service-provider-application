@@ -14,6 +14,11 @@ urlpatterns = [
         name="admin-payment-list",
     ),
     path(
+        "admin/summary/",
+        views.AdminDashboardSummaryView.as_view(),
+        name="admin-dashboard-summary",
+    ),
+    path(
         "<int:pk>/confirm-cash/",
         views.ConfirmCashPaymentView.as_view(),
         name="payment-confirm-cash",

@@ -180,6 +180,7 @@ class ProviderBookingSerializer(serializers.ModelSerializer):
     start_opens_at = serializers.SerializerMethodField()
     can_cancel = serializers.SerializerMethodField()
     cancellation = serializers.SerializerMethodField()
+    completion_report = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -188,6 +189,7 @@ class ProviderBookingSerializer(serializers.ModelSerializer):
             "item_count", "customer_notes", "payment_mode", "unit_price", "estimated_total", "currency",
             "address", "customer", "accepted_at", "started_at", "completed_at",
             "can_start", "start_opens_at", "can_cancel", "cancellation", "status_history",
+            "completion_report",
         ]
         read_only_fields = fields   # note: the start code is never part of the provider's view
 
@@ -205,6 +207,21 @@ class ProviderBookingSerializer(serializers.ModelSerializer):
 
     def get_cancellation(self, obj):
         return _cancellation(obj)
+
+    def get_completion_report(self, obj):
+        reports = getattr(obj, "provider_completion_reports", None)
+
+        if reports is None:
+            report = obj.completion_reports.order_by(
+                "-submitted_at", "-id"
+            ).first()
+        else:
+            report = reports[0] if reports else None
+
+        if report is None:
+            return None
+
+        return CompletionReportSerializer(report).data
 
     def get_service(self, obj):
         return {"id": obj.service_id, "name": obj.service_name}
