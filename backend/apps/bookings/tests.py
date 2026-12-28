@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from apps.payments.models import PaymentPolicy
+from apps.notifications.models import Notification
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command

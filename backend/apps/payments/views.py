@@ -1,5 +1,6 @@
+from decimal import Decimal
 import json
-from django.db.models import Q
+from django.db.models import Q, Count, Sum
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 
@@ -22,7 +23,8 @@ from apps.payments.gateway import (
     RazorpayGatewayError,
     verify_webhook_signature,
 )
-from apps.payments.models import Payment, PaymentPolicy
+from apps.bookings.models import Booking
+from apps.payments.models import Payment, PaymentPolicy, Refund
 from apps.payments.serializers import (
     BalancePaymentCreateSerializer,
     CashPaymentConfirmationSerializer,
@@ -213,6 +215,80 @@ class AdminPaymentListView(generics.ListAPIView):
             )
 
         return queryset
+
+class AdminDashboardSummaryView(APIView):
+    """Database-backed booking and customer-payment metrics for admins."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        booking_counts = {
+            row["status"]: row["count"]
+            for row in Booking.objects.values("status").annotate(count=Count("id"))
+        }
+        payment_counts = {
+            row["status"]: row["count"]
+            for row in Payment.objects.values("status").annotate(count=Count("id"))
+        }
+
+        collected_statuses = (
+            Payment.Status.CAPTURED,
+            Payment.Status.PARTIALLY_REFUNDED,
+            Payment.Status.REFUNDED,
+        )
+
+        gross_by_currency = {
+            row["currency"]: row["total"] or Decimal("0.00")
+            for row in (
+                Payment.objects
+                .filter(status__in=collected_statuses)
+                .values("currency")
+                .annotate(total=Sum("amount"))
+            )
+        }
+        refunded_by_currency = {
+            row["currency"]: row["total"] or Decimal("0.00")
+            for row in (
+                Refund.objects
+                .filter(status=Refund.Status.SUCCEEDED)
+                .values("currency")
+                .annotate(total=Sum("amount"))
+            )
+        }
+
+        currencies = sorted(set(gross_by_currency) | set(refunded_by_currency))
+        collections = []
+
+        for currency in currencies:
+            gross = gross_by_currency.get(currency, Decimal("0.00"))
+            refunded = refunded_by_currency.get(currency, Decimal("0.00"))
+            net = gross - refunded
+
+            collections.append({
+                "currency": currency,
+                "gross_collected": format(gross, ".2f"),
+                "refunded": format(refunded, ".2f"),
+                "net_collected": format(net, ".2f"),
+            })
+
+        return Response({
+            "bookings": {
+                "total": sum(booking_counts.values()),
+                "by_status": {
+                    status: booking_counts.get(status, 0)
+                    for status in Booking.Status.values
+                },
+            },
+            "payments": {
+                "total": sum(payment_counts.values()),
+                "by_status": {
+                    status: payment_counts.get(status, 0)
+                    for status in Payment.Status.values
+                },
+            },
+            "collections": collections,
+        })
+
 
 class AdminPaymentDetailView(generics.RetrieveAPIView):
     """Retrieve one payment and its related transaction records for admins."""

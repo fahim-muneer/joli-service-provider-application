@@ -1,10 +1,10 @@
 """Read-only queries for bookings."""
 from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
-from .models import Booking, BookingRequest
+from .models import Booking, BookingRequest, BookingCompletionReport
 
 
 def provider_conflicts(provider_id, start, minutes, *, exclude_booking_id=None):
@@ -68,17 +68,34 @@ def get_provider_request(provider, pk) -> BookingRequest | None:
     return BookingRequest.objects.select_related("booking", "booking__service").filter(provider=provider, pk=pk).first()
 
 
+def _provider_booking_reports(qs):
+    return qs.prefetch_related(
+        Prefetch(
+            "completion_reports",
+            queryset=BookingCompletionReport.objects.order_by(
+                "-submitted_at", "-id"
+            ),
+            to_attr="provider_completion_reports",
+        )
+    )
+
+
 def list_provider_bookings(provider, *, status=None, scope=None):
-    qs = Booking.objects.filter(assigned_provider=provider).select_related("service", "customer")
+    qs = Booking.objects.filter(
+        assigned_provider=provider
+    ).select_related("service", "customer")
     qs = qs.filter(status=status) if status else qs
-    return apply_scope(qs, scope)
+    return _provider_booking_reports(apply_scope(qs, scope))
 
 
 def get_provider_booking(provider, pk) -> Booking | None:
-    return (
-        Booking.objects.select_related("service", "customer").prefetch_related("status_logs")
-        .filter(assigned_provider=provider, pk=pk).first()
+    qs = Booking.objects.select_related(
+        "service", "customer"
+    ).prefetch_related("status_logs").filter(
+        assigned_provider=provider,
+        pk=pk,
     )
+    return _provider_booking_reports(qs).first()
 
 
 # ---- admin ----

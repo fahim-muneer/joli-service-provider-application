@@ -1,4 +1,3 @@
-from apps.notifications.models import Notification
 
 from decimal import Decimal
 from unittest.mock import patch
@@ -13,6 +12,7 @@ from django.test import SimpleTestCase
 from apps.bookings.models import Booking
 from apps.bookings.tests import BookingTestCase, make_user
 from apps.invoices.models import Invoice
+from apps.notifications.models import Notification
 from apps.payments.gateway import (
     RazorpayGatewayError,
     verify_webhook_signature,
@@ -27,8 +27,8 @@ from apps.payments.models import (
 )
 from apps.payments.services import (
     create_razorpay_order,
-    confirm_cash_payment,
     create_invoice_balance_payment,
+    confirm_cash_payment,
     verify_razorpay_payment,
     mark_refund_succeeded,
 )
@@ -192,86 +192,6 @@ class PaymentPlanCreationTests(BookingTestCase):
 
 
 class AdvanceWebhookTests(BookingTestCase):
-    def test_checkout_verification_after_webhook_does_not_duplicate_notification(self):
-        booking_id, payment = self.create_order_for_advance()
-
-        # First, Razorpay's webhook records the successful capture.
-        with self.captureOnCommitCallbacks(execute=True):
-            result = self.webhook("evt_cross_channel", "payment.captured")
-
-        self.assertEqual(result, "processed")
-
-        admin_notifications = Notification.objects.filter(
-            user=self.admin,
-            type=Notification.Type.ADMIN_PAYMENT_RECEIVED,
-            booking_id=booking_id,
-        )
-        self.assertEqual(admin_notifications.count(), 1)
-
-        # Checkout verification receives the same captured payment.
-        gateway_payment = {
-            "id": "pay_1",
-            "order_id": "order_1",
-            "amount": 10000,
-            "currency": "INR",
-            "status": "captured",
-        }
-
-        with (
-            patch("apps.payments.services.verify_payment_signature") as verify_signature,
-            patch("apps.payments.services.fetch_payment", return_value=gateway_payment),
-        ):
-            verify_razorpay_payment(
-                payment=payment,
-                razorpay_order_id="order_1",
-                razorpay_payment_id="pay_1",
-                razorpay_signature="test-signature",
-            )
-
-        verify_signature.assert_called_once()
-
-        payment.refresh_from_db()
-        self.assertEqual(payment.status, Payment.Status.CAPTURED)
-
-        # The second confirmation must not notify admins again.
-        self.assertEqual(admin_notifications.count(), 1)
-
-    def test_checkout_capture_notifies_admin_once(self):
-        booking_id, payment = self.create_order_for_advance()
-
-        gateway_payment = {
-            "id": "pay_1",
-            "order_id": "order_1",
-            "amount": 10000,
-            "currency": "INR",
-            "status": "captured",
-        }
-
-        with (
-            patch("apps.payments.services.verify_payment_signature") as verify_signature,
-            patch(
-                "apps.payments.services.fetch_payment",
-                return_value=gateway_payment,
-            ),
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            result = verify_razorpay_payment(
-                payment=payment,
-                razorpay_order_id="order_1",
-                razorpay_payment_id="pay_1",
-                razorpay_signature="test-signature",
-            )
-
-        verify_signature.assert_called_once()
-        self.assertEqual(result.status, Payment.Status.CAPTURED)
-
-        admin_notifications = Notification.objects.filter(
-            user=self.admin,
-            type=Notification.Type.ADMIN_PAYMENT_RECEIVED,
-            booking_id=booking_id,
-        )
-        self.assertEqual(admin_notifications.count(), 1)
-
     """The capture webhook is what releases an advance-paid booking."""
 
     def setUp(self):
@@ -345,6 +265,86 @@ class AdvanceWebhookTests(BookingTestCase):
             Booking.objects.get(pk=booking_id).requests.count(),
             2,
         )
+        self.assertEqual(admin_notifications.count(), 1)
+
+    def test_checkout_capture_notifies_admin_once(self):
+        booking_id, payment = self.create_order_for_advance()
+
+        gateway_payment = {
+            "id": "pay_1",
+            "order_id": "order_1",
+            "amount": 10000,
+            "currency": "INR",
+            "status": "captured",
+        }
+
+        with (
+            patch("apps.payments.services.verify_payment_signature") as verify_signature,
+            patch(
+                "apps.payments.services.fetch_payment",
+                return_value=gateway_payment,
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = verify_razorpay_payment(
+                payment=payment,
+                razorpay_order_id="order_1",
+                razorpay_payment_id="pay_1",
+                razorpay_signature="test-signature",
+            )
+
+        verify_signature.assert_called_once()
+        self.assertEqual(result.status, Payment.Status.CAPTURED)
+
+        admin_notifications = Notification.objects.filter(
+            user=self.admin,
+            type=Notification.Type.ADMIN_PAYMENT_RECEIVED,
+            booking_id=booking_id,
+        )
+        self.assertEqual(admin_notifications.count(), 1)
+
+    def test_checkout_verification_after_webhook_does_not_duplicate_notification(self):
+        booking_id, payment = self.create_order_for_advance()
+
+        # First, Razorpay's webhook records the successful capture.
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.webhook("evt_cross_channel", "payment.captured")
+
+        self.assertEqual(result, "processed")
+
+        admin_notifications = Notification.objects.filter(
+            user=self.admin,
+            type=Notification.Type.ADMIN_PAYMENT_RECEIVED,
+            booking_id=booking_id,
+        )
+        self.assertEqual(admin_notifications.count(), 1)
+
+        # Checkout verification receives the same captured payment.
+        gateway_payment = {
+            "id": "pay_1",
+            "order_id": "order_1",
+            "amount": 10000,
+            "currency": "INR",
+            "status": "captured",
+        }
+
+        with (
+            patch("apps.payments.services.verify_payment_signature") as verify_signature,
+            patch("apps.payments.services.fetch_payment", return_value=gateway_payment),
+        ):
+            verify_razorpay_payment(
+                payment=payment,
+                razorpay_order_id="order_1",
+                razorpay_payment_id="pay_1",
+                razorpay_signature="test-signature",
+            )
+
+        verify_signature.assert_called_once()
+
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.CAPTURED)
+
+        # The second confirmation must not notify admins again.
         self.assertEqual(admin_notifications.count(), 1)
 
     def test_failed_payment_keeps_the_order_for_a_retry(self):

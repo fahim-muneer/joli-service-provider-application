@@ -213,6 +213,10 @@ export const rejectCompletionReport = (id, reason) =>
     }),
   );
 
+/** Booking and customer-payment metrics for the admin dashboard. */
+export const getAdminDashboardSummary = () =>
+  data(api.get("/payments/admin/summary/"));
+
 /** Customer payment transactions for the admin portal. */
 export const listAdminCustomerPayments = ({
   status,

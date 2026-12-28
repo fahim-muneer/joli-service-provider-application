@@ -1,4 +1,3 @@
-from apps.notifications.models import Notification
 
 from datetime import timedelta
 
@@ -7,6 +6,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
+from apps.notifications.models import Notification
 
 from .models import Booking, BookingRequest, BookingCompletionReport
 from .services import FREE_CANCEL_WINDOW, MAX_START_ATTEMPTS
@@ -848,6 +848,139 @@ class StartAndCompleteTests(WorkflowTestCase):
             1,
         )
         self.assertEqual(admin_notifications.count(), 1)
+
+    def test_admin_approval_completes_booking(self):
+        booking = self.soon()
+        from apps.commissions.models import CommissionRule
+
+        now = timezone.now()
+        CommissionRule.objects.create(
+            service=self.service,
+            is_global=False,
+            percentage="10.00",
+            effective_from=now - timedelta(minutes=1),
+            is_active=True,
+            created_by=self.admin,
+        )
+
+        self.start(self.anita, booking)
+
+        submitted = self.complete(
+            self.anita,
+            booking,
+            service_subtotal="750.00",
+            discount_amount="50.00",
+            tax_amount="35.00",
+            work_description="Tap repair completed and tested.",
+        )
+
+        self.assertEqual(submitted.status_code, 201, submitted.data)
+        report = BookingCompletionReport.objects.get(booking=booking)
+        self.assertEqual(report.status, "pending")
+
+        self.as_user(self.admin)
+        approval = self.client.post(
+            reverse(
+                "admin-completion-report-approve",
+                args=[report.pk],
+            ),
+            {"review_note": "Work verified and approved."},
+            format="json",
+        )
+
+        self.assertEqual(approval.status_code, 200, approval.data)
+        self.assertEqual(approval.data["report"]["status"], "approved")
+
+        report.refresh_from_db()
+        booking.refresh_from_db()
+
+        self.assertEqual(report.status, "approved")
+        self.assertEqual(report.reviewed_by, self.admin)
+        self.assertIsNotNone(report.reviewed_at)
+        self.assertEqual(
+            report.review_note,
+            "Work verified and approved.",
+        )
+
+        self.assertEqual(booking.status, "completed")
+        self.assertIsNotNone(booking.completed_at)
+
+        self.assertTrue(
+            hasattr(booking, "invoice"),
+            "Admin approval should create an invoice.",
+        )
+        self.assertEqual(booking.invoice.status, "issued")
+        self.assertIsNotNone(booking.invoice.issued_at)
+        self.assertIsNotNone(booking.invoice.due_at)
+        self.assertEqual(
+            booking.invoice.due_at,
+            booking.invoice.issued_at + timedelta(days=30),
+        )
+
+    def test_provider_can_see_submitted_completion_report(self):
+        booking = self.soon()
+        self.start(self.anita, booking)
+
+        submitted = self.complete(
+            self.anita,
+            booking,
+            service_subtotal="750.00",
+            discount_amount="50.00",
+            tax_amount="35.00",
+            work_description="Tap repair completed and tested.",
+        )
+
+        self.assertEqual(submitted.status_code, 201, submitted.data)
+        self.assertEqual(submitted.data["status"], "pending")
+
+        self.as_user(self.anita.user)
+
+        list_response = self.client.get(
+            reverse("provider-booking-list")
+        )
+        self.assertEqual(list_response.status_code, 200)
+
+        listed_booking = next(
+            item for item in list_response.data["results"]
+            if item["id"] == booking.pk
+        )
+        self.assertEqual(
+            listed_booking["completion_report"]["status"],
+            "pending",
+        )
+        self.assertEqual(
+            listed_booking["completion_report"]["total_amount"],
+            "735.00",
+        )
+
+        detail_response = self.client.get(
+            reverse("provider-booking-detail", args=[booking.pk])
+        )
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertEqual(
+            detail_response.data["completion_report"]["status"],
+            "pending",
+        )
+
+        report = BookingCompletionReport.objects.get(booking=booking)
+        BookingCompletionReport.objects.filter(pk=report.pk).update(
+            status="rejected",
+            review_note="Please provide a clearer work description.",
+        )
+
+        rejected_response = self.client.get(
+            reverse("provider-booking-detail", args=[booking.pk])
+        )
+        self.assertEqual(rejected_response.status_code, 200)
+        self.assertEqual(
+            rejected_response.data["completion_report"]["status"],
+            "rejected",
+        )
+        self.assertEqual(
+            rejected_response.data["completion_report"]["review_note"],
+            "Please provide a clearer work description.",
+        )
+
 
     def test_only_a_started_job_by_its_provider_can_be_completed(self):
         accepted = self.soon()
