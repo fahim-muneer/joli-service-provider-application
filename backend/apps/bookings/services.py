@@ -17,7 +17,7 @@ from apps.commissions.services import (
 )
 from apps.invoices.models import Invoice, InvoiceItem
 from apps.notifications.models import Notification
-from apps.notifications.services import create_notification
+from apps.notifications.services import create_notification, notify_admins
 from apps.payments.models import Payment, Refund
 from apps.payments.reconciliation import reconcile_invoice_payment
 from apps.payments.services import (
@@ -428,6 +428,29 @@ def create_booking(
                 "advance payment before provider dispatch."
             ),
         )
+
+    # Notify active admins after the booking transaction commits.
+    payment_pending = (
+        payment_mode != "cash"
+        and plan.required_advance > Decimal("0.00")
+    )
+
+    notification_body = (
+        f"Booking {booking.reference} for {booking.service_name} "
+        f"was created by {customer.full_name}."
+    )
+
+    if payment_pending:
+        notification_body += (
+            " Waiting for successful online advance payment."
+        )
+
+    notify_admins(
+        notification_type=Notification.Type.ADMIN_BOOKING_CREATED,
+        title="New booking created",
+        body=notification_body,
+        booking=booking,
+    )
 
     return booking
 
@@ -1176,7 +1199,7 @@ def complete_job(
 
     try:
         with transaction.atomic():
-            return BookingCompletionReport.objects.create(
+            report = BookingCompletionReport.objects.create(
                 booking=booking,
                 provider=provider,
                 submitted_by=provider.user,
@@ -1193,6 +1216,20 @@ def complete_job(
                 "already exists."
             )
         })
+
+    notify_admins(
+        notification_type=(
+            Notification.Type.ADMIN_COMPLETION_REPORT_SUBMITTED
+        ),
+        title="Completion report submitted",
+        body=(
+            f"Provider {provider.user.full_name} submitted a "
+            f"completion report for booking {booking.reference}."
+        ),
+        booking=booking,
+    )
+
+    return report
 
 
 # ---------------------------------------------------------------------------

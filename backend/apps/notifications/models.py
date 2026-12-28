@@ -12,7 +12,18 @@ class Notification(models.Model):
         BOOKING_CANCELLED = "booking_cancelled", "Booking Cancelled"
         JOB_STARTED = "job_started", "Job Started"
         JOB_COMPLETED = "job_completed", "Job Completed"
-
+        ADMIN_BOOKING_CREATED = (
+            "admin_booking_created",
+            "New Booking Created",
+        )
+        ADMIN_COMPLETION_REPORT_SUBMITTED = (
+            "admin_completion_report_submitted",
+            "Completion Report Submitted",
+        )
+        ADMIN_PAYMENT_RECEIVED = (
+            "admin_payment_received",
+            "Payment Received",
+        )
         PROVIDER_APPROVED = "provider_approved", "Provider Approved"
         PROVIDER_REJECTED = "provider_rejected", "Provider Rejected"
         PROVIDER_SUSPENDED = "provider_suspended", "Provider Suspended"

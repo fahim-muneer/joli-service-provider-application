@@ -1,3 +1,4 @@
+from apps.notifications.models import Notification
 
 from datetime import timedelta
 
@@ -794,17 +795,18 @@ class StartAndCompleteTests(WorkflowTestCase):
 
         self.start(self.anita, booking)
 
-        res = self.complete(
-            self.anita,
-            booking,
-            service_subtotal="750.00",
-            discount_amount="50.00",
-            tax_amount="35.00",
-            work_description=(
-                "Replaced the tap washer and tested the connection."
-            ),
-            note="Customer requested an additional inspection.",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.complete(
+                self.anita,
+                booking,
+                service_subtotal="750.00",
+                discount_amount="50.00",
+                tax_amount="35.00",
+                work_description=(
+                    "Replaced the tap washer and tested the connection."
+                ),
+                note="Customer requested an additional inspection.",
+            )
 
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(res.data["status"], "pending")
@@ -828,6 +830,13 @@ class StartAndCompleteTests(WorkflowTestCase):
             "Customer requested an additional inspection.",
         )
 
+        admin_notifications = Notification.objects.filter(
+            user=self.admin,
+            type=Notification.Type.ADMIN_COMPLETION_REPORT_SUBMITTED,
+            booking=booking,
+        )
+        self.assertEqual(admin_notifications.count(), 1)
+
         # A second pending report must not be accepted.
         duplicate = self.complete(self.anita, booking)
 
@@ -838,6 +847,7 @@ class StartAndCompleteTests(WorkflowTestCase):
             ).count(),
             1,
         )
+        self.assertEqual(admin_notifications.count(), 1)
 
     def test_only_a_started_job_by_its_provider_can_be_completed(self):
         accepted = self.soon()

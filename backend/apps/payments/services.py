@@ -11,6 +11,8 @@ from rest_framework.exceptions import NotFound, ValidationError
 from apps.bookings.models import Booking
 from apps.commissions.models import ProviderEarning
 from apps.invoices.models import Invoice
+from apps.notifications.models import Notification
+from apps.notifications.services import notify_admins
 from apps.payments.reconciliation import (
     reconcile_invoice_payment,
     reconcile_payment_refund_status,
@@ -689,6 +691,12 @@ def verify_razorpay_payment(
                 "payment": "Payment attempt could not be found."
             })
 
+        was_not_previously_captured = current_payment.status not in (
+            Payment.Status.CAPTURED,
+            Payment.Status.PARTIALLY_REFUNDED,
+            Payment.Status.REFUNDED,
+        )
+
         current_payment.gateway_payment_id = razorpay_payment_id
         attempt.gateway_payment_id = razorpay_payment_id
 
@@ -721,6 +729,23 @@ def verify_razorpay_payment(
                 "updated_at",
             ]
         )
+
+        if (
+            gateway_status == "captured"
+            and was_not_previously_captured
+            and current_payment.status == Payment.Status.CAPTURED
+        ):
+            notify_admins(
+                notification_type=Notification.Type.ADMIN_PAYMENT_RECEIVED,
+                title="Payment received",
+                body=(
+                    f"Payment of {current_payment.currency} "
+                    f"{current_payment.amount} received for booking "
+                    f"{current_payment.booking.reference} "
+                    f"via Razorpay."
+                ),
+                booking=current_payment.booking,
+            )
 
     current_payment.refresh_from_db()
 
@@ -1049,6 +1074,12 @@ def _apply_webhook_event(*, event_id):
             )
 
         if stored_event_type == "payment.captured":
+            was_not_previously_captured = payment.status not in (
+                Payment.Status.CAPTURED,
+                Payment.Status.PARTIALLY_REFUNDED,
+                Payment.Status.REFUNDED,
+            )
+
             attempt.gateway_payment_id = gateway_payment_id
             attempt.status = PaymentAttempt.Status.CAPTURED
             attempt.save(
@@ -1084,6 +1115,7 @@ def _apply_webhook_event(*, event_id):
             # Protects against status drift if a refund was recorded
             # before this late capture webhook arrived.
             reconcile_payment_refund_status(payment_id=payment.pk)
+            payment.refresh_from_db()
 
             # An advance received before invoice creation is reconciled
             # when the invoice is created.
@@ -1099,6 +1131,23 @@ def _apply_webhook_event(*, event_id):
 
             # Booking waits for its advance: now offer it to providers.
             _dispatch_booking_after_payment(payment)
+
+            if (
+                was_not_previously_captured
+                and payment.status == Payment.Status.CAPTURED
+            ):
+                notify_admins(
+                    notification_type=(
+                        Notification.Type.ADMIN_PAYMENT_RECEIVED
+                    ),
+                    title="Payment received",
+                    body=(
+                        f"Payment of {payment.currency} {payment.amount} "
+                        f"received for booking {payment.booking.reference} "
+                        f"via Razorpay."
+                    ),
+                    booking=payment.booking,
+                )
 
         elif stored_event_type == "payment.authorized":
             if payment.status in (
@@ -1257,6 +1306,16 @@ def confirm_cash_payment(
             reconcile_invoice_payment(
                 invoice_id=invoice_id
             )
+
+        notify_admins(
+            notification_type=Notification.Type.ADMIN_PAYMENT_RECEIVED,
+            title="Cash payment received",
+            body=(
+                f"Cash payment of {payment.currency} {payment.amount} "
+                f"confirmed for booking {payment.booking.reference}."
+            ),
+            booking=payment.booking,
+        )
 
         return payment
 
