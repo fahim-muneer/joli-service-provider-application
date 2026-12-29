@@ -29,6 +29,7 @@ const ProviderSchedule = lazy(() => import("./pages/provider/Schedule"));
 const ProviderServices = lazy(() => import("./pages/provider/Services"));
 const ProviderRequests = lazy(() => import("./pages/provider/Requests"));
 const ProviderPayment = lazy(() => import("./pages/provider/Payment"));
+const ProviderEarnings = lazy(() => import("./pages/provider/Earnings"));
 const ProviderBookings = lazy(() => import("./pages/provider/Bookings"));
 const ProviderNotifications = lazy(() => import("./pages/provider/Notifications"));
 const AdminPayments = lazy(() => import("./pages/admin/Payments"));
@@ -113,12 +114,7 @@ export default function App() {
             <Route path="requests" element={<ProviderRequests />} />
             <Route path="bookings" element={<ProviderBookings />} />
             <Route path="reviews" element={<ProviderReviews />} />
-            <Route
-              path="earnings"
-              element={
-                <PortalSoon note="Your earnings will appear here once bookings are added." />
-              }
-            />
+            <Route path="earnings" element={<ProviderEarnings />} />
             <Route
               path="notifications"
               element={<ProviderNotifications />}
