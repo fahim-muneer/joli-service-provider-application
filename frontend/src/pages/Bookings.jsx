@@ -64,9 +64,8 @@ export default function Bookings() {
   const [status, setStatus] = useState("");
   const [bookings, setBookings] = useState([]);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -77,13 +76,12 @@ export default function Bookings() {
       setLoading(true);
       setError("");
       setBookings([]);
-      setPage(1);
 
       try {
         const response = await listBookings({
           scope,
           ...(status ? { status } : {}),
-          page: 1,
+          page,
         });
 
         if (!active) return;
@@ -93,7 +91,7 @@ export default function Bookings() {
           : response?.results || [];
 
         setBookings(results);
-        setHasMore(Boolean(response?.next));
+        setTotalCount(Number(response?.count ?? results.length));
       } catch (err) {
         if (active) setError(getErrorMessage(err));
       } finally {
@@ -106,38 +104,12 @@ export default function Bookings() {
     return () => {
       active = false;
     };
-  }, [scope, status, reloadKey]);
-
-  async function loadMore() {
-    const nextPage = page + 1;
-
-    setLoadingMore(true);
-    setError("");
-
-    try {
-      const response = await listBookings({
-        scope,
-        ...(status ? { status } : {}),
-        page: nextPage,
-      });
-
-      const results = Array.isArray(response)
-        ? response
-        : response?.results || [];
-
-      setBookings((current) => [...current, ...results]);
-      setPage(nextPage);
-      setHasMore(Boolean(response?.next));
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+  }, [scope, status, page, reloadKey]);
 
   function changeScope(nextScope) {
     setScope(nextScope);
     setStatus("");
+    setPage(1);
   }
 
   return (
@@ -181,7 +153,10 @@ export default function Bookings() {
           <span>Filter by status</span>
           <select
             value={status}
-            onChange={(event) => setStatus(event.target.value)}
+            onChange={(event) => {
+              setStatus(event.target.value);
+              setPage(1);
+            }}
           >
             <option value="">All statuses</option>
             {STATUS_OPTIONS[scope].map((option) => (
@@ -283,17 +258,19 @@ export default function Bookings() {
             ))}
           </div>
 
-          {hasMore && (
-            <div className="bookings-load-more">
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={loadingMore}
-                onClick={loadMore}
-              >
-                {loadingMore ? "Loading..." : "Load more"}
-              </button>
-            </div>
+          {totalCount > 0 && (
+            <nav className="bookings-pagination" aria-label="Bookings pagination">
+              <span className="bookings-pagination__summary">
+                Page {page} of {Math.max(1, Math.ceil(totalCount / 20))} · {totalCount} bookings
+              </span>
+              <div className="bookings-pagination__controls">
+                <button type="button" className="btn btn--ghost btn--small" disabled={page <= 1 || loading} onClick={() => setPage((current) => Math.max(1, current - 1))}>Previous</button>
+                {Array.from({ length: Math.ceil(totalCount / 20) }, (_, index) => index + 1).map((pageNumber) => (
+                  <button key={pageNumber} type="button" className={'bookings-pagination__page' + (pageNumber === page ? ' is-active' : '')} aria-label={'Go to page ' + pageNumber} aria-current={pageNumber === page ? 'page' : undefined} disabled={loading} onClick={() => setPage(pageNumber)}>{pageNumber}</button>
+                ))}
+                <button type="button" className="btn btn--ghost btn--small" disabled={page >= Math.ceil(totalCount / 20) || loading} onClick={() => setPage((current) => current + 1)}>Next</button>
+              </div>
+            </nav>
           )}
         </>
       )}
