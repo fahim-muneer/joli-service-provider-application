@@ -6,25 +6,35 @@ import { useAuth } from "../../context/useAuth";
 import NavIcon from "./NavIcons";
 
 const NAV = [
+  // Overview and daily work
   ["/provider", "Dashboard", "home", true],
-  ["/provider/requests", "Requests", "list"],
+  ["/provider/requests", "Incoming Requests", "list"],
   ["/provider/bookings", "My Bookings", "list"],
   ["/provider/schedule", "Schedule", "calendar"],
-  ["/provider/earnings", "Earnings", "wallet"],
-  ["/provider/notifications", "Notifications", "bell"],
-  ["/provider/profile", "My profile", "user"],
-  ["/provider/payment", "Payment", "card"],
   ["/provider/reviews", "Reviews & Ratings", "star"],
+
+  // Provider setup
+  ["/provider/profile", "My Profile", "user"],
+  ["/provider/services", "My Services", "tool"],
+  ["/provider/areas", "Service Areas", "pin"],
+  ["/provider/documents", "Documents", "clipboard"],
+  ["/provider/bank-details", "Bank Details", "wallet"],
+
+  // Finance and updates
+  ["/provider/earnings", "Earnings", "wallet"],
+  ["/provider/payment", "Payment", "card"],
+  ["/provider/notifications", "Notifications", "bell"],
 ];
 
 const TITLES = [
-  ["/provider/schedule", "Schedules"],
+  ["/provider/schedule", "Schedule"],
   ["/provider/bookings", "My Bookings"],
-  ["/provider/profile", "Account"],
-  ["/provider/services", "Account"],
-  ["/provider/areas", "Account"],
-  ["/provider/documents", "Account"],
-  ["/provider/requests", "Requests"],
+  ["/provider/profile", "My Profile"],
+  ["/provider/services", "My Services"],
+  ["/provider/areas", "Service Areas"],
+  ["/provider/documents", "Documents"],
+  ["/provider/bank-details", "Bank Details"],
+  ["/provider/requests", "Incoming Requests"],
   ["/provider/earnings", "Earnings"],
   ["/provider/notifications", "Notifications"],
   ["/provider/payment", "Payment"],
