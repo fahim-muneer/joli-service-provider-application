@@ -179,10 +179,49 @@
   font-size: 13px;
 }
 
-.bookings-load-more {
+.bookings-pagination {
   display: flex;
-  justify-content: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
   padding-top: 1.5rem;
+}
+
+.bookings-pagination__summary {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.bookings-pagination__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bookings-pagination__page {
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--soft-border);
+  border-radius: 0;
+  background: #fff;
+  color: var(--header-letters);
+  font: inherit;
+  cursor: pointer;
+}
+
+.bookings-pagination__page:hover,
+.bookings-pagination__page.is-active {
+  border-color: var(--header-letters);
+  background: var(--header-letters);
+  color: #fff;
+}
+
+.bookings-pagination__page:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .bookings-empty {
