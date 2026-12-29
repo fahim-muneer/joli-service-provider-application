@@ -8,7 +8,6 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import NotFound from "./pages/NotFound";
-import PortalSoon from "./pages/PortalSoon";
 import Register from "./pages/Register";
 import ServiceDetails from "./pages/ServiceDetails";
 import Services from "./pages/Services";
