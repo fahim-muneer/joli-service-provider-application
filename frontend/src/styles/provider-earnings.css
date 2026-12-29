@@ -1,0 +1,22 @@
+.provider-earnings-page{display:grid;gap:1.4rem;min-width:0}
+.provider-earnings-heading{display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.provider-earnings-heading h2,.provider-earnings-currency h3,.provider-earnings-history h3{margin:0 0 .35rem}
+.provider-earnings-heading p,.provider-earnings-history>div p{margin:0;color:var(--p-muted);font-size:14px}
+.provider-earnings-notice{padding:1rem;border:1px solid var(--p-border);border-left:4px solid var(--p-primary);background:#fff;font-size:13px;line-height:1.55}
+.provider-earnings-currency,.provider-earnings-history{display:grid;gap:1rem;min-width:0}
+.provider-earnings-currency{padding:1.1rem;border:1px solid var(--p-border);background:#fff}
+.provider-earnings-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
+.provider-earnings-metric{display:grid;gap:.45rem;padding:1rem;border:1px solid var(--p-border);background:#f8faff;min-width:0}
+.provider-earnings-metric span,.provider-earnings-metric small{color:var(--p-muted);font-size:12px}
+.provider-earnings-metric strong{font-size:clamp(17px,2vw,23px);overflow-wrap:anywhere}
+.provider-earnings-metric small{line-height:1.45}
+.provider-earning-detail{border:1px solid var(--p-border);background:#fff}
+.provider-earning-detail summary{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:1rem;cursor:pointer;font-size:14px}
+.provider-earning-detail summary strong{white-space:nowrap}
+.provider-earning-detail__grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem;padding:0 1rem 1rem}
+.provider-earning-detail__grid>div{display:grid;gap:.25rem;padding:.7rem;background:#f8faff;min-width:0}
+.provider-earning-detail__grid span{color:var(--p-muted);font-size:12px}
+.provider-earning-detail__grid strong{font-size:13px;overflow-wrap:anywhere}
+.provider-earnings-empty{margin:0;padding:1.5rem;border:1px solid var(--p-border);background:#fff;color:var(--p-muted);text-align:center}
+@media(max-width:850px){.provider-earnings-metrics,.provider-earning-detail__grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.provider-earnings-heading{align-items:flex-start}.provider-earnings-metrics,.provider-earning-detail__grid{grid-template-columns:1fr}.provider-earning-detail summary{align-items:flex-start;flex-direction:column}}
