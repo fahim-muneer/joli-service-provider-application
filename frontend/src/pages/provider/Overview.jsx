@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { getMe, listDocuments, listMyAreas, listMyServices, setOnline, submitForReview } from "../../api/provider";
+import { listProviderBookings } from "../../api/bookings";
 import Button from "../../components/Button";
 import ErrorMessage from "../../components/ErrorMessage";
 import Spinner from "../../components/Spinner";
@@ -25,9 +26,33 @@ const STEPS = [
   ["/provider/schedule", "Schedule", "The days and hours you are free"],
 ];
 
-// Figma "Dashboard": four summary cards, then a card with the main content.
-// The booking numbers in the design need the bookings feature, so these cards show what the backend has today.
-const loadDashboard = () => Promise.all([getMe(), listMyServices(), listMyAreas(), listDocuments()]);
+// Load the provider profile, setup information, and accepted bookings for the dashboard.
+const loadDashboard = () => Promise.all([
+  getMe(),
+  listMyServices(),
+  listMyAreas(),
+  listDocuments(),
+  listProviderBookings({ scope: "upcoming", page: 1 }),
+]);
+
+function formatBookingDate(value) {
+  if (!value) return "Date not available";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Date not available";
+  return new Intl.DateTimeFormat("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+function bookingStatus(status) {
+  return ({
+    accepted: "Accepted",
+    in_progress: "In progress",
+    completed: "Completed",
+    cancelled: "Cancelled",
+  })[status] || status || "Unknown";
+}
 
 export default function Overview() {
   const dash = useLoad(loadDashboard);
@@ -37,8 +62,9 @@ export default function Overview() {
   if (dash.status === "loading") return <Spinner label="Loading your dashboard…" />;
   if (dash.status === "error") return <ErrorMessage message={dash.error} onRetry={dash.reload} />;
 
-  const [p, myServices, myAreas, docs] = dash.data;
-  const setProfile = (next) => dash.setData([next, myServices, myAreas, docs]);
+  const [p, myServices, myAreas, docs, bookingData] = dash.data;
+  const recentBookings = (Array.isArray(bookingData) ? bookingData : bookingData?.results || []).slice(0, 3);
+  const setProfile = (next) => dash.setData([next, myServices, myAreas, docs, bookingData]);
 
   async function run(action) {
     setError("");
@@ -109,8 +135,24 @@ export default function Overview() {
       </div>
 
       <div className="panel">
-        <h2>Recent bookings</h2>
-        <p className="muted">Your bookings will appear here once the bookings feature is added.</p>
+        <div className="panel__head">
+          <h2>Upcoming bookings</h2>
+          <Link to="/provider/bookings">View all bookings</Link>
+        </div>
+        {recentBookings.length > 0 ? (
+          <div className="cards">
+            {recentBookings.map((booking) => (
+              <article className="card" key={booking.id}>
+                <strong>{booking.service?.name || booking.service || "Service booking"}</strong>
+                <span>{booking.reference || `Booking #${booking.id}`}</span>
+                <span>{formatBookingDate(booking.scheduled_at)}</span>
+                <span>{bookingStatus(booking.status)}</span>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="muted">No upcoming accepted bookings. New customer requests will appear in <Link to="/provider/requests">Incoming requests</Link>.</p>
+        )}
       </div>
     </>
   );
