@@ -7,21 +7,30 @@ import NavIcon from "./NavIcons";
 
 // Admin navigation
 const NAV = [
+  // Overview
   ["/admin", "Dashboard", "grid", true],
+
+  // Booking operations
+  ["/admin/bookings", "Bookings", "calendar"],
+  ["/admin/completion-reports", "Completion Reports", "clipboard"],
   ["/admin/providers", "Service Providers", "users"],
   ["/admin/customers", "Customers", "user"],
+  ["/admin/reviews", "Reviews & Ratings", "star"],
+
+  // Service catalogue and locations
   ["/admin/categories", "Categories", "grid"],
   ["/admin/services", "Services", "tool"],
   ["/admin/cities", "Cities", "pin"],
   ["/admin/areas", "Areas", "pin"],
-  ["/admin/bookings", "Bookings", "calendar"],
-  ["/admin/reviews", "Reviews & Ratings", "star"],
+
+  // Finance
   ["/admin/customer-payments", "Customer Payments", "wallet"],
   ["/admin/payments", "Provider Payouts", "wallet"],
   ["/admin/payout-destinations", "Payout Accounts", "wallet"],
+
+  // Administration
   ["/admin/notifications", "Notifications", "bell"],
   ["/admin/settings", "Settings", "settings"],
-  ["/admin/completion-reports", "Completion Reports", "clipboard"],
 ];
 
 const initials = (name = "") =>
