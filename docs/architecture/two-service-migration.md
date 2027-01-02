@@ -74,7 +74,7 @@ Events must have unique IDs, schema versions, timestamps, and idempotent consume
 - Add contract tests for booking/payment/invoice/refund/payout workflows.
 
 ### Phase 1 — create the Financial Service runtime
-- Add a separate Django project, settings, health endpoint, dependency manifest, Dockerfile, and local Compose configuration.
+- Add a separate Django project, settings, health endpoint, dependency manifest, Dockerfiles, and local Compose configuration. The runtime scaffold and local Compose files are now present; financial domain models and APIs remain pending. See [local two-service development](./local-two-service-development.md) and [financial API/event contracts](./financial-service-api-contract.md).
 - Keep the existing backend as Core Service for now.
 - Do not switch production traffic yet.
 
