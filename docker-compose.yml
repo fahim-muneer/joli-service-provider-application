@@ -1,0 +1,80 @@
+services:
+  core-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: joli_core
+      POSTGRES_USER: joli
+      POSTGRES_PASSWORD: ${JOLI_DB_PASSWORD:?Set JOLI_DB_PASSWORD in your environment}
+    volumes:
+      - core-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U joli -d joli_core"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  financial-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: joli_financial
+      POSTGRES_USER: joli
+      POSTGRES_PASSWORD: ${JOLI_DB_PASSWORD:?Set JOLI_DB_PASSWORD in your environment}
+    volumes:
+      - financial-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U joli -d joli_financial"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  core-service:
+    build:
+      context: ./backend
+    environment:
+      SECRET_KEY: ${JOLI_SECRET_KEY:?Set JOLI_SECRET_KEY in your environment}
+      DEBUG: "False"
+      ALLOWED_HOSTS: localhost,127.0.0.1,core-service
+      DB_NAME: joli_core
+      DB_USER: joli
+      DB_PASSWORD: ${JOLI_DB_PASSWORD:?Set JOLI_DB_PASSWORD in your environment}
+      DB_HOST: core-db
+      DB_PORT: "5432"
+    ports:
+      - "8000:8000"
+    depends_on:
+      core-db:
+        condition: service_healthy
+    volumes:
+      - core-media:/app/media
+      - core-private-media:/app/private_media
+    restart: unless-stopped
+
+  financial-service:
+    build:
+      context: ./financial-service
+    environment:
+      SECRET_KEY: ${JOLI_FINANCIAL_SECRET_KEY:?Set JOLI_FINANCIAL_SECRET_KEY in your environment}
+      CORE_JWT_SIGNING_KEY: ${JOLI_SECRET_KEY:?Set JOLI_SECRET_KEY in your environment}
+      DEBUG: "False"
+      ALLOWED_HOSTS: localhost,127.0.0.1,financial-service
+      DB_NAME: joli_financial
+      DB_USER: joli
+      DB_PASSWORD: ${JOLI_DB_PASSWORD:?Set JOLI_DB_PASSWORD in your environment}
+      DB_HOST: financial-db
+      DB_PORT: "5432"
+      CORE_SERVICE_INTERNAL_URL: http://core-service:8000
+      CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174
+    ports:
+      - "8001:8001"
+    depends_on:
+      financial-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  core-postgres-data:
+  financial-postgres-data:
+  core-media:
+  core-private-media:
